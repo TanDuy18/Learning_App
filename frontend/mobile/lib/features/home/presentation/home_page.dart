@@ -1,9 +1,7 @@
 import 'package:eduquiz/core/theme/app_theme.dart';
-import 'package:eduquiz/features/auth/providers/auth_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../widgets/bottom_nav.dart';
 import '../widgets/hero_carousel.dart';
 import '../widgets/home_sections.dart';
 import '../widgets/home_theme.dart';
@@ -14,18 +12,10 @@ class HomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final avatar = ref.watch(authControllerProvider).value?.avatarUrl;
     final continueItems =
         ref.watch(continueItemsProvider).value ?? const <ContinueItem>[];
     return Scaffold(
       backgroundColor: kPageBg,
-      bottomNavigationBar: AppBottomNav(
-        currentIndex: 0,
-        avatarUrl: avatar,
-        onTap: (i) {
-          if (i != 0) AppBottomNav.goTo(context, i);
-        }, // TODO: chuyển tab (go_router / shell)
-      ),
       body: SafeArea(
         bottom: false,
         child: ListView(

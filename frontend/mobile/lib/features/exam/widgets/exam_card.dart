@@ -141,11 +141,16 @@ class ExamCard extends StatelessWidget {
   Widget _pill(String text, Color bg, Color fg) => DecoratedBox(
     decoration: BoxDecoration(
       color: bg,
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(8), // Giảm từ 28 xuống 8
     ),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.2),
-      child: Text(text, style: AppTheme.body(size: 12, color: fg, height: 1.2)),
+      // Tăng padding lên để chữ không bị dính sát viền
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), 
+      child: Text(
+        text, 
+        style: AppTheme.body(size: 12, color: fg, height: 1.2)
+            .copyWith(fontWeight: FontWeight.w600), // Thêm w600 cho chữ đậm rõ hơn
+      ),
     ),
   );
 
@@ -164,8 +169,8 @@ class ExamCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = styleForSubject(exam.subject);
 
-    return SizedBox(
-      height: 118,
+    return ConstrainedBox( // Thay SizedBox bằng ConstrainedBox để tự giãn chiều cao
+      constraints: const BoxConstraints(minHeight: 118), 
       child: Material(
         color: Colors.white,
         shape: RoundedRectangleBorder(
@@ -176,8 +181,9 @@ class ExamCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 12, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12), // Dùng vertical padding thay vì fromLTRB
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center, // Căn giữa theo chiều dọc
               children: [
                 Container(
                   width: 86,
@@ -191,101 +197,72 @@ class ExamCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 14),
                 Expanded(
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 17),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 4,
                         children: [
-                          Wrap(
-                            spacing: 7,
-                            runSpacing: 4,
-                            children: [
-                              _pill(exam.subject, style.chip, style.chipText),
-                              if (exam.popular)
-                                _pill(
-                                  'Phổ biến',
-                                  const Color(0xFFFFC973),
-                                  const Color(0xFF865301),
-                                ),
-                              if (exam.visibility == 'PRIVATE')
-                                _pill(
-                                  'Riêng tư',
-                                  const Color(0xFFE5E7EB),
-                                  const Color(0xFF374151),
-                                ),
-                              if (exam.visibility == 'ASSIGNED')
-                                _pill(
-                                  'Được giao',
-                                  const Color(0xFFC4B5FD),
-                                  const Color(0xFF3B1E8F),
-                                ),
-                              if (exam.status == 'DRAFT')
-                                _pill(
-                                  'Nháp',
-                                  const Color(0xFFFEF3C7),
-                                  const Color(0xFF92400E),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 9),
-                          Text(
-                            exam.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTheme.heading(
-                              size: 17,
-                              color: Colors.black,
-                              fontWeight: FontWeight.w600,
-                            ).copyWith(height: 1.3),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${exam.questions} câu - ${exam.minutes} phút',
-                            style: AppTheme.heading(
-                              size: 12,
-                              color: _grey,
-                              fontWeight: FontWeight.w500,
-                            ).copyWith(height: 1.2),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.star_rounded,
-                                size: 14,
-                                color: Color(0xFFFFC107),
+                          _pill(exam.subject, style.chip, style.chipText),
+                          if (exam.popular)
+                            _pill('Phổ biến', const Color(0xFFFFC973), const Color(0xFF865301)),
+                          if (exam.visibility == 'PRIVATE')
+                            _pill('Riêng tư', const Color(0xFFE5E7EB), const Color(0xFF374151)),
+                          if (exam.visibility == 'ASSIGNED')
+                            _pill('Được giao', const Color(0xFFC4B5FD), const Color(0xFF3B1E8F)),
+                          if (exam.status == 'DRAFT')
+                            _pill('Nháp', const Color(0xFFFEF3C7), const Color(0xFF92400E)),
+                        ],
+                      ),
+                      const SizedBox(height: 9),
+                      Text(
+                        exam.title,
+                        maxLines: 2, // SỬA Ở ĐÂY: Cho phép tối đa 2 dòng
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.heading(
+                          size: 17,
+                          color: Colors.black,
+                          fontWeight: FontWeight.w600,
+                        ).copyWith(height: 1.3),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${exam.questions} câu - ${exam.minutes} phút',
+                        style: AppTheme.heading(
+                          size: 12,
+                          color: _grey,
+                          fontWeight: FontWeight.w500,
+                        ).copyWith(height: 1.2),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.star_rounded, size: 14, color: Color(0xFFFFC107)),
+                          const SizedBox(width: 3),
+                          Text.rich(
+                            TextSpan(
+                              style: AppTheme.heading(
+                                size: 11,
+                                color: _grey,
+                                fontWeight: FontWeight.w500,
                               ),
-                              const SizedBox(width: 3),
-                              Text.rich(
+                              children: [
                                 TextSpan(
-                                  style: AppTheme.heading(
-                                    size: 11,
-                                    color: _grey,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  children: [
-                                    TextSpan(
-                                      text: exam.rating,
-                                      style: const TextStyle(
-                                        color: Colors.black,
-                                      ),
-                                    ),
-                                    TextSpan(
-                                      text:
-                                          ' (${exam.ratingCount})   -   ${exam.plays} lượt làm',
-                                    ),
-                                  ],
+                                  text: exam.rating,
+                                  style: const TextStyle(color: Colors.black),
                                 ),
-                              ),
-                            ],
+                                TextSpan(
+                                  text: ' (${exam.ratingCount})   -   ${exam.plays} lượt làm',
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ],

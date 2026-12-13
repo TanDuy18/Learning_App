@@ -15,7 +15,8 @@ public record UserDto(
         UserRole role,
         PackageOwned packageOwned,
         LocalDate endDatePackage,
-        Integer freeAccess) {
+        Integer freeAccess
+        ) {
 
     public static UserDto from(User u) {
         return new UserDto(u.getId(), u.getUsername(), u.getGmail(), u.getAvatarURL(),

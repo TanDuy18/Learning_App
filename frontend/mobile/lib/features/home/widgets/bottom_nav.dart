@@ -30,7 +30,7 @@ class AppBottomNav extends StatelessWidget {
     'Cá nhân',
   ];
   static const _idle = Color(0xFFC4C8D0);
-  static const routes = ['/home', '/learn', '/exam', '/history', '/profile'];
+  static const routes = ['/home', '/class', '/exam', '/history', '/profile'];
 
   static void goTo(BuildContext context, int index) =>
       GoRouter.of(context).go(routes[index]);

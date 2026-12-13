@@ -5,6 +5,8 @@ import java.util.Optional;
 
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import project.backend.entity.QuizAttempt;
 import project.backend.enums.AttemptStatus;
@@ -20,4 +22,8 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
     /** Lượt đang làm dở cùng đề + cùng chế độ, để "làm tiếp". */
     Optional<QuizAttempt> findFirstByUser_IdAndQuiz_IdAndModeAndStatusOrderByStartedAtDesc(
             Long userId, Long quizId, QuizMode mode, AttemptStatus status);
+
+    @Query("SELECT COUNT(DISTINCT a.user.id) FROM QuizAttempt a " +
+           "WHERE a.quiz.id = :quizId AND a.status = :status")
+    int countUniqueStudentsSubmitted(@Param("quizId") Long quizId, @Param("status") AttemptStatus status);
 }

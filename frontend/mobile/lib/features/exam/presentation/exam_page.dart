@@ -3,7 +3,6 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:eduquiz/core/theme/app_theme.dart';
 import 'package:eduquiz/features/auth/providers/auth_controller.dart';
-import 'package:eduquiz/features/home/widgets/bottom_nav.dart';
 import 'package:eduquiz/features/home/widgets/home_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,11 +53,11 @@ class _ExamsPageState extends ConsumerState<ExamsPage> {
       final ctx = _chipKeys[s]?.currentContext;
       if (ctx == null || !ctx.mounted) return;
       Scrollable.maybeOf(ctx, axis: Axis.horizontal)?.position.ensureVisible(
-            ctx.findRenderObject()!,
-            alignment: 0.5,
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOut,
-          );
+        ctx.findRenderObject()!,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
     });
   }
 
@@ -105,21 +104,24 @@ class _ExamsPageState extends ConsumerState<ExamsPage> {
       error: (e, st) {
         debugPrint('examsProvider lỗi: $e\n$st');
         return [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 32),
-          child: Column(
-            children: [
-              Text(
-                'Không tải được danh sách đề.\n$e',
-                style: AppTheme.body(size: 14, color: const Color(0xFF676767)),
-              ),
-              TextButton(
-                onPressed: () => ref.invalidate(examsProvider(query)),
-                child: const Text('Thử lại'),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32),
+            child: Column(
+              children: [
+                Text(
+                  'Không tải được danh sách đề.\n$e',
+                  style: AppTheme.body(
+                    size: 14,
+                    color: const Color(0xFF676767),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => ref.invalidate(examsProvider(query)),
+                  child: const Text('Thử lại'),
+                ),
+              ],
+            ),
           ),
-        ),
         ];
       },
       data: (result) {
@@ -131,7 +133,10 @@ class _ExamsPageState extends ConsumerState<ExamsPage> {
               child: Center(
                 child: Text(
                   'Không tìm thấy đề phù hợp.',
-                  style: AppTheme.body(size: 14, color: const Color(0xFF676767)),
+                  style: AppTheme.body(
+                    size: 14,
+                    color: const Color(0xFF676767),
+                  ),
                 ),
               ),
             ),
@@ -142,7 +147,8 @@ class _ExamsPageState extends ConsumerState<ExamsPage> {
             if (i > 0) const SizedBox(height: 21),
             ExamCard(
               exam: items[i],
-onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
+              onTap: () =>
+                  context.push('/exams/${items[i].id}', extra: items[i]),
             ),
           ],
           if (result.totalPages > 1) ...[
@@ -160,8 +166,6 @@ onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
 
   @override
   Widget build(BuildContext context) {
-    final avatar = ref.watch(authControllerProvider).value?.avatarUrl;
-
     // 'Tất cả' nghĩa là không lọc theo môn, gửi chuỗi rỗng cho server.
     final query = (
       subject: _subjects[_subject] ?? '',
@@ -172,13 +176,6 @@ onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
 
     return Scaffold(
       backgroundColor: kPageBg,
-      bottomNavigationBar: AppBottomNav(
-        currentIndex: 2,
-        avatarUrl: avatar,
-        onTap: (i) {
-          if (i != 2) AppBottomNav.goTo(context, i);
-        },
-      ),
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -227,8 +224,9 @@ onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
                     height: 52,
                     alignment: Alignment.centerLeft,
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
+                      color: const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE5E7EB)),
                       boxShadow: const [
                         BoxShadow(
                           color: Color(0x40000000),
@@ -250,7 +248,9 @@ onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
                         ),
                         border: InputBorder.none,
                         contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 16),
+                          horizontal: 12,
+                          vertical: 16,
+                        ),
                       ),
                     ),
                   ),
@@ -291,13 +291,22 @@ onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
                   const SizedBox(height: 14),
                   Row(
                     children: [
+                      Container(
+                        width: 4,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF319BFF), // Màu xanh chủ đạo
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'Đề có sẵn',
                           style: AppTheme.heading(
                             size: 18,
                             color: Colors.black,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w800, // Đậm hơn
                           ),
                         ),
                       ),
@@ -306,9 +315,14 @@ onTap: () => context.push('/exams/${items[i].id}', extra: items[i]),
                         tooltip: 'Bộ lọc',
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints.tightFor(
-                            width: 28, height: 28),
-                        icon: const Icon(Icons.tune_rounded,
-                            size: 24, color: Color(0xFF6B7280)),
+                          width: 28,
+                          height: 28,
+                        ),
+                        icon: const Icon(
+                          Icons.tune_rounded,
+                          size: 24,
+                          color: Color(0xFF6B7280),
+                        ),
                       ),
                     ],
                   ),
@@ -350,9 +364,13 @@ class _FilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final base = style?.chip ?? const Color(0xFF319BFF); // "Tất cả" màu xanh
-    final bg = selected ? base : _idleBg;
-    final fg = selected ? (style?.chipText ?? Colors.white) : _idleFg;
+    final base = style?.chip ?? const Color(0xFF319BFF);
+    final bg = selected
+        ? base
+        : const Color(0xFFE5E7EB); // Nền xám nhạt cho nút chưa chọn
+    final fg = selected
+        ? (style?.chipText ?? Colors.white)
+        : const Color(0xFF4B5563);
 
     return Semantics(
       button: true,
@@ -368,7 +386,7 @@ class _FilterChip extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
-            height: 25,
+            height: 28,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             alignment: Alignment.center,
             transform: Matrix4.translationValues(0, selected ? -2 : 0, 0),
@@ -394,9 +412,10 @@ class _FilterChip extends StatelessWidget {
             ),
             child: Text(
               label,
-              style: AppTheme.body(size: 11, color: fg).copyWith(
-                fontWeight: selected ? FontWeight.w700 : null,
-              ),
+              style: AppTheme.body(
+                size: 11,
+                color: fg,
+              ).copyWith(fontWeight: selected ? FontWeight.w700 : null),
             ),
           ),
         ),
