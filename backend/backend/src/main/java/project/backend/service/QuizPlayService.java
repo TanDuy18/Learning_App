@@ -38,17 +38,9 @@ import project.backend.enums.QuizVisibility;
 import project.backend.repository.QuestionReportRepository;
 import project.backend.repository.QuestionRepository;
 import project.backend.repository.QuizAttemptRepository;
-// Hai repository này bạn đã có (dùng cho /quizzes), nếu tên/package khác thì sửa import:
 import project.backend.repository.QuizRepository;
 import project.backend.repository.UserRepository;
 
-/**
- * Luồng làm bài: tạo lượt làm -> lưu đáp án -> nộp -> xem kết quả (+ báo lỗi
- * câu hỏi).
- * Chế độ (PRACTICE / MOD_EXAM) được ghi vào QuizAttempt ngay lúc tạo, nên
- * server luôn biết lượt này có được gửi đáp án hay không, app không đổi giữa
- * chừng được.
- */
 @Service
 @RequiredArgsConstructor
 public class QuizPlayService {
@@ -61,8 +53,7 @@ public class QuizPlayService {
     private final QuizAttemptRepository attemptRepo;
     private final QuestionReportRepository reportRepo;
 
-    // ============================ 1. Tạo / làm tiếp lượt làm
-    // ============================
+    // ============================ 1. Tạo / làm tiếp lượt làm ============================
     @Transactional
     public AttemptDto start(Long userId, Long quizId, CreateAttemptRequest req) {
         Quiz quiz = quizRepo.findById(quizId).orElseThrow(() -> notFound("Không tìm thấy đề"));
@@ -70,14 +61,17 @@ public class QuizPlayService {
         checkCanPlay(quiz, userId, req == null ? null : req.accessCode());
 
         QuizMode mode = (req == null || req.mode() == null) ? QuizMode.MOD_EXAM : req.mode();
-        boolean forceNew = req != null && req.forceNew().equals(true);
+        
+        // Sửa lại thành Boolean.TRUE.equals để tránh lỗi NullPointerException nếu req.forceNew() bị null
+        boolean forceNew = req != null && Boolean.TRUE.equals(req.forceNew());
+        
         var existing = attemptRepo.findFirstByUser_IdAndQuiz_IdAndModeAndStatusOrderByStartedAtDesc(
                 userId, quizId, mode, AttemptStatus.IN_PROGRESS);
         if (existing.isPresent()) {
             QuizAttempt old = existing.get();
 
-            if (forceNew) { // Nếu người dùng yêu cầu một một lượt làm mới
-
+            if (forceNew) { 
+                // Tạo lượt mới, bỏ qua lượt cũ
             } else {
                 if (!isExpired(old)) return toDto(old, true); 
                 finish(old, AttemptStatus.EXPIRED);
@@ -95,11 +89,12 @@ public class QuizPlayService {
         a.setTotalCount(questions.size());
         a.setTotalScore(questions.stream().mapToDouble(Question::getScore).sum());
 
-        if (mode == QuizMode.MOD_EXAM) {
+        // ✅ THÊM EXAM VÀ ASSIGNED VÀO ĐÂY ĐỂ NÓ TÍNH THỜI GIAN
+        if (mode == QuizMode.MOD_EXAM || mode == QuizMode.EXAM || mode == QuizMode.ASSIGNED) {
             int full = quiz.getDurationMinutes() == null ? 45 : quiz.getDurationMinutes();
             int minutes = (req == null || req.minutes() == null)
                     ? full
-                    : Math.max(1, Math.min(req.minutes(), full)); // không được vượt giờ của đề
+                    : Math.max(1, Math.min(req.minutes(), full)); 
             a.setDurationMinutes(minutes);
             a.setExpiresAt(a.getStartedAt().plusMinutes(minutes));
         }
@@ -129,9 +124,7 @@ public class QuizPlayService {
         }
     }
 
-    // ============================ 2. Lưu đáp án (tự lưu / lưu quá trình)
-    // ============================
-
+    // ============================ 2. Lưu đáp án ============================
     @Transactional
     public void saveAnswers(Long userId, Long attemptId, List<AnswerItem> items) {
         QuizAttempt a = load(userId, attemptId);
@@ -173,16 +166,14 @@ public class QuizPlayService {
         }
     }
 
-    // ============================ 3. Nộp bài + kết quả
-    // ============================
-
+    // ============================ 3. Nộp bài + kết quả ============================
     @Transactional
     public ResultDto submit(Long userId, Long attemptId, List<AnswerItem> items) {
         QuizAttempt a = load(userId, attemptId);
         if (a.getStatus() == AttemptStatus.IN_PROGRESS) {
             boolean expired = isExpired(a);
             if (!expired)
-                applyAnswers(a, items); // quá giờ thì chỉ chấm phần đã lưu
+                applyAnswers(a, items); 
             finish(a, expired ? AttemptStatus.EXPIRED : AttemptStatus.SUBMITTED);
         }
         return toResult(a);
@@ -196,10 +187,6 @@ public class QuizPlayService {
         return toResult(a);
     }
 
-    /**
-     * Chấm điểm: câu đúng khi chọn ĐỦ và ĐÚNG tập đáp án (câu nhiều đáp án không
-     * chấm nửa đúng).
-     */
     private void finish(QuizAttempt a, AttemptStatus status) {
         int ok = 0;
         double score = 0;
@@ -227,7 +214,6 @@ public class QuizPlayService {
     }
 
     // ============================ 4. Báo lỗi câu hỏi ============================
-
     @Transactional
     public void report(Long userId, Long quizId, Long questionId, ReportRequest req) {
         if (req == null || req.reason() == null || req.reason().isBlank())
@@ -235,7 +221,6 @@ public class QuizPlayService {
         Question q = questionRepo.findById(questionId).orElseThrow(() -> notFound("Không tìm thấy câu hỏi"));
         if (!q.getQuiz().getId().equals(quizId))
             throw bad("Câu hỏi không thuộc đề này");
-        // Đã báo mà chưa xử lý thì không tạo trùng
         if (reportRepo.existsByQuestion_IdAndUser_IdAndStatus(questionId, userId, "OPEN"))
             return;
 
@@ -248,7 +233,6 @@ public class QuizPlayService {
     }
 
     // ============================ Chuyển sang DTO ============================
-
     private AttemptDto toDto(QuizAttempt a, boolean resumed) {
         boolean practice = a.getMode() == QuizMode.PRACTICE;
         List<QuestionDto> qs = sorted(a).stream().map(aa -> questionDto(aa, practice)).toList();
@@ -260,8 +244,6 @@ public class QuizPlayService {
         List<QuestionOption> opts = q.getOptions();
         List<Long> selected = aa.getSelectedOptions().stream().map(QuestionOption::getId).sorted().toList();
 
-        // Chỉ luyện tập mới được biết đáp án đúng. Thi thử: null -> không có trong
-        // JSON.
         List<Integer> correct = practice
                 ? IntStream.range(0, opts.size()).filter(i -> opts.get(i).isCorrect()).boxed().toList()
                 : null;
@@ -308,7 +290,6 @@ public class QuizPlayService {
     }
 
     // ============================ Tiện ích ============================
-
     private QuizAttempt load(Long userId, Long attemptId) {
         return attemptRepo.findByIdAndUser_Id(attemptId, userId)
                 .orElseThrow(() -> notFound("Không tìm thấy lượt làm bài"));

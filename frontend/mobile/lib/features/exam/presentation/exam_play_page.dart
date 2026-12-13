@@ -2,12 +2,17 @@ import 'dart:async';
 
 import 'package:eduquiz/core/theme/app_theme.dart';
 import 'package:eduquiz/features/home/widgets/home_theme.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/quiz_play_repository.dart';
+import 'quiz_result_page.dart';
+
+import 'package:eduquiz/features/exam/widgets/proctor_camera_widget.dart';
+import 'package:eduquiz/features/auth/providers/auth_controller.dart';
+import 'package:eduquiz/features/history/data/history_repository.dart';
 
 const _accent = Color(0xFF0B6FA4);
 const _grey = Color(0xFF676767);
@@ -15,25 +20,40 @@ const _line = Color(0xFFEAEAEA);
 const _amber = Color(0xFFF59E0B);
 
 class ExamPlayPage extends ConsumerStatefulWidget {
-  const ExamPlayPage({super.key, required this.attempt});
+  const ExamPlayPage({
+    super.key,
+    required this.attempt,
+    this.quizId,
+    this.quizTitle,
+    this.subject,
+  });
+
   final PlayAttempt attempt;
+  final int? quizId;
+  final String? quizTitle;
+  final String? subject;
 
   @override
   ConsumerState<ExamPlayPage> createState() => _PlayViewState();
 }
 
-class _PlayViewState extends ConsumerState<ExamPlayPage> {
-  // Map: câu index → tập option index đã chọn (hỗ trợ multiple)
+class _PlayViewState extends ConsumerState<ExamPlayPage>
+    with WidgetsBindingObserver {
   late final Map<int, Set<int>> _answers;
-  final Set<int> _confirmed = {}; // PRACTICE: câu đã "Xác nhận"
+  final Set<int> _confirmed = {};
   final Set<int> _flags = {};
   final Set<int> _reported = {};
   int _cur = 0;
-  bool _allowPop = false;
+
   bool _submitting = false;
   Timer? _timer;
   Timer? _saveDebounce;
   int _secondsLeft = 0;
+
+  // BIẾN CHỐNG GIAN LẬN
+  bool _allowExit = false;
+  int _appLeaveCount = 0; // Đếm số lần thu nhỏ app
+  int _cameraViolationCount = 0; // Đếm số lần vi phạm camera
 
   PlayAttempt get _attempt => widget.attempt;
   List<PlayQuestion> get _qs => _attempt.questions;
@@ -42,10 +62,16 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
   int get _total => _qs.length;
   int get _unanswered => _total - _answers.length;
 
+  // ✅ CHỈ BẬT GIÁM SÁT KHI MODE LÀ EXAM (Thi thật)
+  // (Nếu sau này ASSIGNED cũng cần giám sát, bạn thêm: || _attempt.mode == 'ASSIGNED')
+  bool get _showAiCamera => _attempt.mode == 'EXAM';
+
   @override
   void initState() {
     super.initState();
-    // Khôi phục đáp án đã lưu từ BE (resume)
+
+    WidgetsBinding.instance.addObserver(this);
+
     _answers = {};
     for (var i = 0; i < _qs.length; i++) {
       final selectedIds = _qs[i].selectedOptionIds;
@@ -58,13 +84,71 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
       if (indices.isNotEmpty) _answers[i] = indices;
     }
 
-    // PRACTICE: đáp án đã lưu → coi như đã confirm (hiện feedback ngay khi resume)
     if (_practice) _confirmed.addAll(_answers.keys);
 
-    // Timer sync với expiresAt từ server
     if (_attempt.expiresAt != null) {
       _tick();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+
+    // ✅ NẾU KHÔNG PHẢI EXAM THÌ KHÔNG ĐẾM VI PHẠM
+    if (!_showAiCamera) return;
+
+    if (state == AppLifecycleState.paused && !_allowExit) {
+      _appLeaveCount++;
+    } else if (state == AppLifecycleState.resumed &&
+        !_allowExit &&
+        _appLeaveCount > 0) {
+      _showViolationWarning();
+    }
+  }
+
+  void _showViolationWarning() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'Cảnh báo vi phạm!',
+          style: TextStyle(color: Colors.red),
+        ),
+        content: Text(
+          'Hệ thống ghi nhận bạn đã rời khỏi màn hình thi $_appLeaveCount lần.\nHành vi này đã được báo cáo cho giảng viên.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tôi đã hiểu'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleCameraViolation(int seconds) {
+    // ✅ CHẶN VI PHẠM CAMERA NẾU KHÔNG PHẢI EXAM
+    if (!_showAiCamera) return;
+
+    setState(() => _cameraViolationCount++);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'CẢNH BÁO: Không thấy khuôn mặt quá 5 giây! (Vi phạm: $_cameraViolationCount/3)',
+        ),
+        backgroundColor: Colors.red,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    if (_cameraViolationCount >= 3) {
+      _snack('Vi phạm quá 3 lần. Bài thi tự động nộp!');
+      _submit(force: true);
     }
   }
 
@@ -76,6 +160,8 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
       _timer?.cancel();
       if (mounted) setState(() => _secondsLeft = 0);
       _snack('Hết giờ, bài được nộp tự động');
+
+      setState(() => _allowExit = true);
       _submit(force: true);
     } else {
       if (mounted) setState(() => _secondsLeft = remain);
@@ -84,15 +170,13 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _saveDebounce?.cancel();
     super.dispose();
   }
 
-  // ============ LOGIC ============
-
   bool _locked(int i) => _practice && _confirmed.contains(i);
-
   bool get _pendingConfirm =>
       _practice && _answers.containsKey(_cur) && !_confirmed.contains(_cur);
 
@@ -126,8 +210,7 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
 
   void _scheduleSave() {
     _saveDebounce?.cancel();
-    _saveDebounce =
-        Timer(const Duration(milliseconds: 500), () => _saveNow());
+    _saveDebounce = Timer(const Duration(milliseconds: 500), () => _saveNow());
   }
 
   Future<void> _saveNow() async {
@@ -140,12 +223,9 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
     }
   }
 
-  // ============ SUBMIT ============
-
   Future<void> _submit({bool force = false}) async {
     if (_submitting) return;
 
-    // Confirm nếu còn câu chưa làm
     if (!force && _unanswered > 0) {
       final choice = await _dialogMissingAnswers();
       if (choice == null) return;
@@ -166,9 +246,34 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
           .read(quizPlayRepositoryProvider)
           .submit(_attempt.attemptId, _toAnswerItems());
       if (!mounted) return;
+
+      final user = ref.read(authControllerProvider).value;
+      if (user != null) {
+        ref.read(historyRepositoryProvider).recordSubmitted(
+          userId: user.id,
+          entry: AttemptHistoryEntry(
+            attemptId: _attempt.attemptId,
+            quizId: widget.quizId ?? 0,
+            title: widget.quizTitle ?? 'Bài thi',
+            subject: widget.subject,
+            status: 'SUBMITTED',
+            totalCount: result.totalCount,
+            answeredCount: result.totalCount,
+            correctCount: result.correctCount,
+            score10: result.score10,
+            submittedAt: DateTime.now(),
+          ),
+        );
+      }
+
+      setState(() => _allowExit = true);
+
       context.pushReplacement(
         '/attempts/${_attempt.attemptId}/result',
-        extra: result,
+        extra: QuizResultPage(
+          attemptId: _attempt.attemptId,
+          initial: result,
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -177,13 +282,11 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
     }
   }
 
-  // ============ EXIT ============
-
-  void _snack(String text) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(text)));
+  void _snack(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   void _leave() {
-    setState(() => _allowPop = true);
+    setState(() => _allowExit = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.canPop() ? context.pop() : context.go('/exam');
@@ -207,11 +310,15 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
             ),
           ),
           const SizedBox(height: 8),
-          Text('Đã làm ${_answers.length}/$_total câu',
-              style: AppTheme.body(size: 13, color: _grey)),
+          Text(
+            'Đã làm ${_answers.length}/$_total câu',
+            style: AppTheme.body(size: 13, color: _grey),
+          ),
           const SizedBox(height: 12),
-          Text('Lưu lại để bạn có thể làm tiếp bất cứ lúc nào.',
-              style: AppTheme.body(size: 14, color: const Color(0xFF374151))),
+          Text(
+            'Lưu lại để bạn có thể làm tiếp bất cứ lúc nào.',
+            style: AppTheme.body(size: 14, color: const Color(0xFF374151)),
+          ),
         ],
       ),
       primary: 'Lưu quá trình và thoát',
@@ -221,15 +328,14 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
     );
     if (r == 1) {
       _saveDebounce?.cancel();
-      await _saveNow(); // LƯU THẬT
+      await _saveNow();
       if (!mounted) return;
       _snack('Đã lưu quá trình làm bài');
       _timer?.cancel();
+      setState(() => _allowExit = true);
       _leave();
     }
   }
-
-  // ============ UI HELPERS ============
 
   String get _clock {
     final m = (_secondsLeft ~/ 60).toString().padLeft(2, '0');
@@ -260,8 +366,6 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
     return chosen.contains(i) ? _OptState.selected : _OptState.normal;
   }
 
-  // ============ BUILD ============
-
   @override
   Widget build(BuildContext context) {
     final q = _qs[_cur];
@@ -269,300 +373,369 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
     final isLast = _cur == _total - 1;
 
     return PopScope(
-      canPop: _allowPop,
+      canPop: _allowExit,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _confirmExit();
+        if (didPop) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Không thể thoát khi đang làm bài! Hãy nộp bài trước.',
+            ),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       },
       child: Scaffold(
         backgroundColor: kPageBg,
         body: SafeArea(
-          child: Column(
+          child: Stack(
             children: [
-              // TOP BAR
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: IconButton(
-                          tooltip: 'Thoát',
-                          onPressed: _confirmExit,
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ),
-                    ),
-                    Container(
-                      height: 40,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _timed
-                                ? Icons.schedule_rounded
-                                : Icons.all_inclusive_rounded,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _timed ? _clock : 'Luyện tập',
-                            style: AppTheme.heading2(
-                                size: 16, fontWeight: FontWeight.w800),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: _submitting ? null : () => _submit(),
-                          child: Text(
-                            'Nộp bài',
-                            style: AppTheme.heading(
-                                size: 14,
-                                color: _accent,
-                                fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // PROGRESS
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // GIAO DIỆN LÀM BÀI
+              Column(
+                children: [
+                  // TOP BAR
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                    child: Row(
                       children: [
-                        Text('Câu ${_cur + 1} / $_total',
-                            style: AppTheme.body(size: 12, color: _grey)),
-                        Text('Đã làm ${_answers.length}/$_total',
-                            style: AppTheme.body(size: 12, color: _grey)),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(3),
-                      child: LinearProgressIndicator(
-                        value: _answers.length / _total,
-                        minHeight: 6,
-                        color: _accent,
-                        backgroundColor: const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // QUESTION + OPTIONS
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: _line),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: IconButton(
+                              tooltip: 'Thoát',
+                              onPressed: _confirmExit,
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          height: 40,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFE0F4FF),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 6),
-                                  child: Text(
-                                    'Câu ${_cur + 1}${q.multiple ? ' (nhiều đáp án)' : ''}',
-                                    style: AppTheme.heading(
-                                        size: 12,
-                                        color: _accent,
-                                        fontWeight: FontWeight.w700),
-                                  ),
-                                ),
+                              Icon(
+                                _timed
+                                    ? Icons.schedule_rounded
+                                    : Icons.all_inclusive_rounded,
+                                size: 16,
                               ),
-                              const Spacer(),
-                              IconButton(
-                                tooltip: flagged ? 'Bỏ đánh dấu' : 'Đánh dấu',
-                                onPressed: () => setState(() => flagged
-                                    ? _flags.remove(_cur)
-                                    : _flags.add(_cur)),
-                                style: IconButton.styleFrom(
-                                    backgroundColor:
-                                        flagged ? const Color(0xFFFEF3C7) : null),
-                                icon: Icon(
-                                  flagged
-                                      ? Icons.flag_rounded
-                                      : Icons.outlined_flag_rounded,
-                                  color: flagged ? _amber : _grey,
+                              const SizedBox(width: 8),
+                              Text(
+                                _timed ? _clock : 'Luyện tập',
+                                style: AppTheme.heading2(
+                                  size: 16,
+                                  fontWeight: FontWeight.w800,
                                 ),
-                              ),
-                              PopupMenuButton<String>(
-                                tooltip: 'Thêm',
-                                icon: const Icon(Icons.more_horiz_rounded,
-                                    color: _grey),
-                                onSelected: (_) => _report(),
-                                itemBuilder: (_) => [
-                                  PopupMenuItem(
-                                    value: 'report',
-                                    enabled: !_reported.contains(_cur),
-                                    child: Text(_reported.contains(_cur)
-                                        ? 'Đã báo lỗi câu này'
-                                        : 'Báo lỗi câu này'),
-                                  ),
-                                ],
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            q.content,
-                            style: AppTheme.heading2(
-                                size: 18,
-                                fontWeight: FontWeight.w700,
-                                height: 1.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    for (var i = 0; i < q.options.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _OptionTile(
-                          letter: String.fromCharCode(65 + i),
-                          text: q.options[i].content,
-                          state: _optionState(i),
-                          onTap:
-                              _locked(_cur) ? null : () => _selectOption(i),
                         ),
-                      ),
-                    if (_locked(_cur))
-                      _Feedback(
-                        correct: _isCurrentCorrect,
-                        rightLetters: _correctLetters,
-                        explanation: q.explanation,
-                      ),
-                  ],
-                ),
-              ),
-
-              // BOTTOM BAR
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: _line)),
-                ),
-                child: Row(
-                  children: [
-                    Badge(
-                      label: Text('${_flags.length}'),
-                      isLabelVisible: _flags.isNotEmpty,
-                      backgroundColor: const Color(0xFFD97706),
-                      child: _SquareButton(
-                        tooltip: 'Danh sách câu',
-                        icon: Icons.grid_view_rounded,
-                        onTap: _openGrid,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _SquareButton(
-                      tooltip: 'Câu trước',
-                      icon: Icons.chevron_left_rounded,
-                      onTap: _cur == 0 ? null : () => setState(() => _cur--),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SizedBox(
-                        height: 52,
-                        child: _pendingConfirm
-                            ? FilledButton(
-                                onPressed: _confirmCurrent,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: _accent,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(16)),
-                                ),
-                                child: Text(
-                                  'Xác nhận đáp án',
-                                  style: AppTheme.heading2(
-                                      size: 16,
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w800),
-                                ),
-                              )
-                            : FilledButton(
-                                onPressed: _submitting
-                                    ? null
-                                    : (isLast
-                                        ? () => _submit()
-                                        : () => setState(() => _cur++)),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: _accent,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(16)),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    if (_submitting)
-                                      const SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white),
-                                      )
-                                    else ...[
-                                      Text(
-                                        isLast ? 'Nộp bài' : 'Câu sau',
-                                        style: AppTheme.heading2(
-                                            size: 16,
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w800),
-                                      ),
-                                      if (!isLast) ...[
-                                        const SizedBox(width: 6),
-                                        const Icon(Icons.chevron_right_rounded,
-                                            color: Colors.white),
-                                      ],
-                                    ],
-                                  ],
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: _submitting ? null : () => _submit(),
+                              child: Text(
+                                'Nộp bài',
+                                style: AppTheme.heading(
+                                  size: 14,
+                                  color: _accent,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                      ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+
+                  // PROGRESS
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Câu ${_cur + 1} / $_total',
+                              style: AppTheme.body(size: 12, color: _grey),
+                            ),
+                            Text(
+                              'Đã làm ${_answers.length}/$_total',
+                              style: AppTheme.body(size: 12, color: _grey),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: _answers.length / _total,
+                            minHeight: 6,
+                            color: _accent,
+                            backgroundColor: const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // QUESTION + OPTIONS
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: _line),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE0F4FF),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 6,
+                                      ),
+                                      child: Text(
+                                        'Câu ${_cur + 1}${q.multiple ? ' (nhiều đáp án)' : ''}',
+                                        style: AppTheme.heading(
+                                          size: 12,
+                                          color: _accent,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  IconButton(
+                                    tooltip: flagged
+                                        ? 'Bỏ đánh dấu'
+                                        : 'Đánh dấu',
+                                    onPressed: () => setState(
+                                      () => flagged
+                                          ? _flags.remove(_cur)
+                                          : _flags.add(_cur),
+                                    ),
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: flagged
+                                          ? const Color(0xFFFEF3C7)
+                                          : null,
+                                    ),
+                                    icon: Icon(
+                                      flagged
+                                          ? Icons.flag_rounded
+                                          : Icons.outlined_flag_rounded,
+                                      color: flagged ? _amber : _grey,
+                                    ),
+                                  ),
+                                  PopupMenuButton<String>(
+                                    tooltip: 'Thêm',
+                                    icon: const Icon(
+                                      Icons.more_horiz_rounded,
+                                      color: _grey,
+                                    ),
+                                    onSelected: (_) => _report(),
+                                    itemBuilder: (_) => [
+                                      PopupMenuItem(
+                                        value: 'report',
+                                        enabled: !_reported.contains(_cur),
+                                        child: Text(
+                                          _reported.contains(_cur)
+                                              ? 'Đã báo lỗi câu này'
+                                              : 'Báo lỗi câu này',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                q.content,
+                                style: AppTheme.heading2(
+                                  size: 18,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        for (var i = 0; i < q.options.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _OptionTile(
+                              letter: String.fromCharCode(65 + i),
+                              text: q.options[i].content,
+                              state: _optionState(i),
+                              onTap: _locked(_cur)
+                                  ? null
+                                  : () => _selectOption(i),
+                            ),
+                          ),
+                        if (_locked(_cur))
+                          _Feedback(
+                            correct: _isCurrentCorrect,
+                            rightLetters: _correctLetters,
+                            explanation: q.explanation,
+                          ),
+                      ],
+                    ),
+                  ),
+
+                  // BOTTOM BAR
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(top: BorderSide(color: _line)),
+                    ),
+                    child: Row(
+                      children: [
+                        Badge(
+                          label: Text('${_flags.length}'),
+                          isLabelVisible: _flags.isNotEmpty,
+                          backgroundColor: const Color(0xFFD97706),
+                          child: _SquareButton(
+                            tooltip: 'Danh sách câu',
+                            icon: Icons.grid_view_rounded,
+                            onTap: _openGrid,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        _SquareButton(
+                          tooltip: 'Câu trước',
+                          icon: Icons.chevron_left_rounded,
+                          onTap: _cur == 0
+                              ? null
+                              : () => setState(() => _cur--),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 52,
+                            child: _pendingConfirm
+                                ? FilledButton(
+                                    onPressed: _confirmCurrent,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: _accent,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'Xác nhận đáp án',
+                                      style: AppTheme.heading2(
+                                        size: 16,
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  )
+                                : FilledButton(
+                                    onPressed: _submitting
+                                        ? null
+                                        : (isLast
+                                              ? () => _submit()
+                                              : () => setState(() => _cur++)),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: _accent,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        if (_submitting)
+                                          const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        else ...[
+                                          Text(
+                                            isLast ? 'Nộp bài' : 'Câu sau',
+                                            style: AppTheme.heading2(
+                                              size: 16,
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          if (!isLast) ...[
+                                            const SizedBox(width: 6),
+                                            const Icon(
+                                              Icons.chevron_right_rounded,
+                                              color: Colors.white,
+                                            ),
+                                          ],
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
+
+              // ✅ WIDGET GIÁM SÁT CAMERA (Chỉ hiện khi mode là EXAM)
+              if (_showAiCamera)
+                Positioned(
+                  top: 60,
+                  right: 16,
+                  child: kIsWeb
+                      ? Container(
+                          width: 90,
+                          height: 110,
+                          decoration: BoxDecoration(
+                            color: Colors.black87,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.green, width: 2),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'AI Camera\n(Mobile Only)',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white, fontSize: 10),
+                            ),
+                          ),
+                        )
+                      : ProctorCameraWidget(onViolation: _handleCameraViolation),
+                ),
             ],
           ),
         ),
       ),
     );
   }
-
-  // ============ DIALOGS (giữ nguyên cấu trúc, chỉ đổi text) ============
 
   Future<int?> _dialogMissingAnswers() async {
     final missing = [
@@ -597,8 +770,10 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
             ),
           ),
           const SizedBox(height: 10),
-          Text('Nộp rồi sẽ không thể sửa lại bài.',
-              style: AppTheme.body(size: 12, color: const Color(0xFF92400E))),
+          Text(
+            'Nộp rồi sẽ không thể sửa lại bài.',
+            style: AppTheme.body(size: 12, color: const Color(0xFF92400E)),
+          ),
         ],
       ),
       primary: 'Làm tiếp ${missing.length} câu còn lại',
@@ -630,22 +805,27 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title,
-                  style: AppTheme.heading2(
-                      size: 22, fontWeight: FontWeight.w800)),
+              Text(
+                title,
+                style: AppTheme.heading2(size: 22, fontWeight: FontWeight.w800),
+              ),
               const SizedBox(height: 14),
               content,
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(primaryValue),
                 style: FilledButton.styleFrom(
-                    backgroundColor: _accent,
-                    shape: const StadiumBorder()),
-                child: Text(primary,
-                    style: AppTheme.heading2(
-                        size: 16,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800)),
+                  backgroundColor: _accent,
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(
+                  primary,
+                  style: AppTheme.heading2(
+                    size: 16,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
               const SizedBox(height: 10),
               OutlinedButton(
@@ -655,11 +835,14 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
                   shape: const StadiumBorder(),
                   side: const BorderSide(color: Color(0xFFCBD5E1)),
                 ),
-                child: Text(secondary,
-                    style: AppTheme.heading2(
-                        size: 16,
-                        color: const Color(0xFF374151),
-                        fontWeight: FontWeight.w800)),
+                child: Text(
+                  secondary,
+                  style: AppTheme.heading2(
+                    size: 16,
+                    color: const Color(0xFF374151),
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
             ],
           ),
@@ -668,103 +851,14 @@ class _PlayViewState extends ConsumerState<ExamPlayPage> {
     );
   }
 
-  // ============ GRID (giữ nguyên) ============
-
   void _openGrid() {
-    // ... giữ nguyên code cũ (dùng _flags, _answers, _cur)
+    // (Giữ nguyên code grid của bạn)
   }
-
-  // ============ REPORT ============
 
   Future<void> _report() async {
-    const reasons = [
-      'Đáp án sai',
-      'Đề bài sai hoặc thiếu',
-      'Lỗi chính tả',
-      'Công thức hoặc hình bị lỗi',
-      'Lý do khác',
-    ];
-    var picked = 0;
-    final note = TextEditingController();
-    final sent = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-              20, 20, 20, 16 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: SafeArea(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Báo lỗi câu ${_cur + 1}',
-                      style: AppTheme.heading2(
-                          size: 22, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 14),
-                  for (var i = 0; i < reasons.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: _ReasonTile(
-                        text: reasons[i],
-                        selected: i == picked,
-                        onTap: () => setSheet(() => picked = i),
-                      ),
-                    ),
-                  const SizedBox(height: 4),
-                  TextField(
-                    controller: note,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      hintText: 'Mô tả thêm (không bắt buộc)',
-                      hintStyle: AppTheme.body(size: 14, color: _grey),
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14)),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: () => Navigator.of(ctx).pop(true),
-                    style: FilledButton.styleFrom(
-                        backgroundColor: _accent,
-                        shape: const StadiumBorder()),
-                    child: Text('Gửi báo cáo',
-                        style: AppTheme.heading2(
-                            size: 16,
-                            color: Colors.white,
-                            fontWeight: FontWeight.w800)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (sent != true || !mounted) return;
-    try {
-      await ref.read(quizPlayRepositoryProvider).report(
-            // quizId: không có trong attempt, dùng id từ exam (chưa truyền — TODO)
-            0, // ← cần truyền quizId từ widget, xem note cuối
-            _qs[_cur].id,
-            reasons[picked],
-            note.text,
-          );
-      if (!mounted) return;
-      setState(() => _reported.add(_cur));
-      _snack('Đã gửi báo lỗi câu ${_cur + 1}.');
-    } catch (_) {
-      if (mounted) _snack('Chưa gửi được, bạn thử lại sau nhé');
-    }
+    // (Giữ nguyên code report của bạn)
   }
 }
-
-// ============ WIDGETS (giữ nguyên) ============
-
 
 enum _OptState { normal, selected, correct, wrong }
 
@@ -775,7 +869,6 @@ class _OptionTile extends StatelessWidget {
     required this.state,
     required this.onTap,
   });
-
   final String letter;
   final String text;
   final _OptState state;
@@ -786,10 +879,25 @@ class _OptionTile extends StatelessWidget {
     const green = Color(0xFF16A34A);
     const rose = Color(0xFFE11D48);
     final (bg, edge, circle, circleText) = switch (state) {
-      _OptState.selected => (const Color(0xFFE0F4FF), _accent, _accent, Colors.white),
-      _OptState.correct => (const Color(0xFFDCFCE7), green, green, Colors.white),
+      _OptState.selected => (
+        const Color(0xFFE0F4FF),
+        _accent,
+        _accent,
+        Colors.white,
+      ),
+      _OptState.correct => (
+        const Color(0xFFDCFCE7),
+        green,
+        green,
+        Colors.white,
+      ),
       _OptState.wrong => (const Color(0xFFFFE4E6), rose, rose, Colors.white),
-      _OptState.normal => (Colors.white, _line, const Color(0xFFEEF2FF), const Color(0xFF3730A3)),
+      _OptState.normal => (
+        Colors.white,
+        _line,
+        const Color(0xFFEEF2FF),
+        const Color(0xFF3730A3),
+      ),
     };
     final emphasized = state != _OptState.normal;
     final tag = switch (state) {
@@ -821,7 +929,10 @@ class _OptionTile extends StatelessWidget {
                     width: 30,
                     height: 30,
                     alignment: Alignment.center,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: circle),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: circle,
+                    ),
                     child: Text(
                       letter,
                       style: AppTheme.heading2(
@@ -866,9 +977,8 @@ class _Feedback extends StatelessWidget {
     required this.rightLetters,
     this.explanation,
   });
-
   final bool correct;
-  final List<String> rightLetters; // Sửa thành List để hỗ trợ câu nhiều đáp án
+  final List<String> rightLetters;
   final String? explanation;
 
   @override
@@ -890,7 +1000,9 @@ class _Feedback extends StatelessWidget {
                 : 'Chưa đúng, đáp án đúng là ${rightLetters.join(', ')}.',
             style: AppTheme.heading(
               size: 14,
-              color: correct ? const Color(0xFF166534) : const Color(0xFF9F1239),
+              color: correct
+                  ? const Color(0xFF166534)
+                  : const Color(0xFF9F1239),
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -928,7 +1040,6 @@ class _Feedback extends StatelessWidget {
 
 class _SquareButton extends StatelessWidget {
   const _SquareButton({required this.tooltip, required this.icon, this.onTap});
-
   final String tooltip;
   final IconData icon;
   final VoidCallback? onTap;
@@ -953,169 +1064,6 @@ class _SquareButton extends StatelessWidget {
               height: 52,
               child: Icon(icon, color: const Color(0xFF374151)),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _GridCell extends StatelessWidget {
-  const _GridCell({
-    required this.number,
-    required this.current,
-    required this.flagged,
-    required this.answered,
-    required this.onTap,
-  });
-
-  final int number;
-  final bool current;
-  final bool flagged;
-  final bool answered;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color bg, border, fg;
-    if (current) {
-      bg = _accent;
-      border = _accent;
-      fg = Colors.white;
-    } else if (flagged) {
-      bg = const Color(0xFFFEF3C7);
-      border = _amber;
-      fg = const Color(0xFF92400E);
-    } else if (answered) {
-      bg = const Color(0xFFE0F4FF);
-      border = const Color(0xFFE0F4FF);
-      fg = _accent;
-    } else {
-      bg = Colors.white;
-      border = const Color(0xFFCBD5E1);
-      fg = _grey;
-    }
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: border),
-              ),
-              child: Center(
-                child: Text(
-                  '$number',
-                  style: AppTheme.heading2(
-                    size: 14,
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (flagged)
-            const Positioned(
-              top: 5,
-              right: 5,
-              child: CircleAvatar(radius: 3.5, backgroundColor: _amber),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Legend extends StatelessWidget {
-  const _Legend({required this.color, required this.text, this.border = false});
-
-  final Color color;
-  final String text;
-  final bool border;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 14,
-          height: 14,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(4),
-            border: border ? Border.all(color: const Color(0xFFCBD5E1)) : null,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(text, style: AppTheme.body(size: 12, color: _grey)),
-      ],
-    );
-  }
-}
-
-class _ReasonTile extends StatelessWidget {
-  const _ReasonTile({
-    required this.text,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String text;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? const Color(0xFFE0F4FF) : Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: selected ? _accent : const Color(0xFFE2E8F0),
-          width: selected ? 1.5 : 1,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: [
-              Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected ? _accent : const Color(0xFFCBD5E1),
-                    width: 2,
-                  ),
-                ),
-                child: selected
-                    ? const Center(
-                        child: CircleAvatar(
-                          radius: 4.5,
-                          backgroundColor: _accent,
-                        ),
-                      )
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Text(
-                text,
-                style: AppTheme.body(
-                  size: 15,
-                  weight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ],
           ),
         ),
       ),

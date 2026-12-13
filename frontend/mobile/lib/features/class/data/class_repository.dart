@@ -3,7 +3,6 @@ import 'package:eduquiz/core/network/dio_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:eduquiz/features/class/presentation/lecture_class_page.dart';
 
-// THÊM MODEL NÀY (Chuyển từ class_detail_page sang)
 class StudentModel {
   final String id;
   final String name;
@@ -25,6 +24,34 @@ class StudentModel {
       isPending: json['isPending'] ?? false,
     );
   }
+}
+
+class StudentSubmissionModel {
+  final String studentId;
+  final String studentName;
+  final String studentEmail;
+  final bool isSubmitted;
+  final String? submittedAt;
+  final double? score;
+
+  const StudentSubmissionModel({
+    required this.studentId,
+    required this.studentName,
+    required this.studentEmail,
+    required this.isSubmitted,
+    this.submittedAt,
+    this.score,
+  });
+
+  factory StudentSubmissionModel.fromJson(Map<String, dynamic> json) =>
+      StudentSubmissionModel(
+        studentId: json['studentId'].toString(),
+        studentName: json['studentName'] ?? '',
+        studentEmail: json['studentEmail'] ?? '',
+        isSubmitted: json['isSubmitted'] ?? false,
+        submittedAt: json['submittedAt'],
+        score: (json['score'] as num?)?.toDouble(),
+      );
 }
 
 class ClassAssignmentModel {
@@ -55,6 +82,10 @@ class ClassAssignmentModel {
     );
   }
 }
+
+// ==========================================
+// 2. REPOSITORY (Chứa các hàm gọi API)
+// ==========================================
 
 class ClassRepository {
   ClassRepository(this._dio);
@@ -90,7 +121,7 @@ class ClassRepository {
     return list.map((e) => StudentModel.fromJson(e)).toList();
   }
 
-    Future<void> removeStudent({
+  Future<void> removeStudent({
     required String classId,
     required String studentId,
   }) async {
@@ -103,37 +134,76 @@ class ClassRepository {
     return list.map((e) => ClassAssignmentModel.fromJson(e)).toList();
   }
 
-Future<void> createAssignment({
-  required String classId,
-  required String quizId,
-  required String title,
-  required String type, // "HOMEWORK" hoặc "EXAM"
-  required DateTime startTime,
-  required DateTime endTime,
-}) async {
-  await _dio.post('/classes/$classId/assignments', data: {
-    'quizId': quizId,
-    'title': title,
-    'type': type,
-    'startTime': startTime.toIso8601String(),
-    'endTime': endTime.toIso8601String(),
-  });
+  Future<void> createAssignment({
+    required String classId,
+    String? quizId,
+    required String title,
+    required String type,
+    required DateTime startTime,
+    required DateTime endTime,
+  }) async {
+    await _dio.post(
+      '/classes/$classId/assignments',
+      data: {
+        if (quizId != null) 'quizId': quizId,
+        'title': title,
+        'type': type,
+        'startTime': startTime.toIso8601String(),
+        'endTime': endTime.toIso8601String(),
+      },
+    );
+  }
+
+  Future<List<StudentSubmissionModel>> getSubmissions(
+    String classId,
+    String assignmentId,
+  ) async {
+    final res = await _dio.get(
+      '/classes/$classId/assignments/$assignmentId/submissions',
+    );
+    return (res.data as List)
+        .map((e) => StudentSubmissionModel.fromJson(e))
+        .toList();
+  }
+
+  Future<void> deleteAssignment(String classId, String assignmentId) async {
+    await _dio.delete('/classes/$classId/assignments/$assignmentId');
+  }
+
+  Future<void> deleteClass(String classId) async {
+    await _dio.delete('/classes/$classId');
+  }
 }
-}
+
+// ==========================================
+// 3. PROVIDERS (Khai báo ở dưới cùng)
+// ==========================================
 
 final classRepositoryProvider = Provider(
   (ref) => ClassRepository(ref.watch(dioProvider)),
 );
 
-final lecturerClassesProvider = FutureProvider.autoDispose<List<LecturerClassModel>>((ref) async {
-  return ref.watch(classRepositoryProvider).getClasses();
-});
+final lecturerClassesProvider =
+    FutureProvider.autoDispose<List<LecturerClassModel>>((ref) async {
+      return ref.watch(classRepositoryProvider).getClasses();
+    });
 
-final classStudentsProvider = FutureProvider.autoDispose.family<List<StudentModel>, String>((ref, classId) async {
-  return ref.watch(classRepositoryProvider).getStudents(classId);
-});
+final classStudentsProvider = FutureProvider.autoDispose
+    .family<List<StudentModel>, String>((ref, classId) async {
+      return ref.watch(classRepositoryProvider).getStudents(classId);
+    });
 
-final classAssignmentsProvider = FutureProvider.autoDispose.family<List<ClassAssignmentModel>, String>((ref, classId) async {
-  return ref.watch(classRepositoryProvider).getAssignments(classId);
-});
+final classAssignmentsProvider = FutureProvider.autoDispose
+    .family<List<ClassAssignmentModel>, String>((ref, classId) async {
+      return ref.watch(classRepositoryProvider).getAssignments(classId);
+    });
 
+final assignmentSubmissionsProvider = FutureProvider.autoDispose
+    .family<
+      List<StudentSubmissionModel>,
+      ({String classId, String assignmentId})
+    >((ref, params) async {
+      return ref
+          .watch(classRepositoryProvider)
+          .getSubmissions(params.classId, params.assignmentId);
+    });

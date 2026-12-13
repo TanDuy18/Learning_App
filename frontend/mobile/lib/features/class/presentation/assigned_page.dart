@@ -345,9 +345,14 @@ class _AssignedPageState extends ConsumerState<AssignedPage> {
                 height: 48,
                 child: FilledButton(
                   onPressed: isOpen
-                      ? () {
+                      ? () async {
                           Navigator.of(ctx).pop();
-                          pageContext.push('/exams/${it.quizId}');
+
+                          // Chờ cho đến khi sinh viên làm bài xong và quay lại
+                          await pageContext.push('/exam/proctor', extra: it);
+
+                          // Tải lại danh sách bài tập để cập nhật trạng thái mới nhất
+                          ref.invalidate(assignedProvider);
                         }
                       : null,
                   style: FilledButton.styleFrom(

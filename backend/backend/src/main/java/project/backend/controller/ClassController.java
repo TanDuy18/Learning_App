@@ -2,7 +2,10 @@ package project.backend.controller;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +26,7 @@ import lombok.RequiredArgsConstructor;
 import project.backend.dto.ClassDto.ClassCreateRequest;
 import project.backend.dto.ClassDto.ClassResponse;
 import project.backend.dto.ClassDto.StudentResponse;
+import project.backend.dto.ClassDto.SubmissionResponse;
 import project.backend.dto.ClassDto.AddStudentsRequest;
 import project.backend.dto.ClassDto.AssignmentResponse;
 import project.backend.dto.ClassDto.CreateAssignmentRequest;
@@ -31,6 +35,7 @@ import project.backend.entity.User;
 import project.backend.entity.ClassEnrollment;
 import project.backend.entity.ClassQuiz;
 import project.backend.entity.Quiz;
+import project.backend.entity.QuizAttempt;
 import project.backend.enums.AttemptStatus;
 import project.backend.repository.ClassGroupRepository;
 import project.backend.repository.SubjectRepository;
@@ -211,7 +216,7 @@ public class ClassController {
             boolean isActive = false;
             DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd/MM, HH:mm");
 
-            // Xử lý logic trạng thái dựa vào startTime và deadline của ClassQuiz
+            // Xử lý logic trạng thái
             if (a.getStartTime() != null && now.isBefore(a.getStartTime())) {
                 statusText = "Chưa mở • mở lúc " + a.getStartTime().format(formatter);
             } else if (a.getDeadline() != null && now.isAfter(a.getDeadline())) {
@@ -224,11 +229,19 @@ public class ClassController {
                 isActive = true;
             }
 
-            int submitted = attemptRepo.countUniqueStudentsSubmitted(a.getQuiz().getId(), AttemptStatus.SUBMITTED);
+            // SỬA Ở ĐÂY: Lấy title an toàn
+            String title = (a.getTitle() != null) ? a.getTitle()
+                    : (a.getQuiz() != null ? a.getQuiz().getTitle() : "Bài tập");
+
+            // SỬA Ở ĐÂY: Đếm submitted an toàn, tránh lỗi null
+            int submitted = 0;
+            if (a.getQuiz() != null) {
+                submitted = attemptRepo.countUniqueStudentsSubmitted(a.getQuiz().getId(), AttemptStatus.SUBMITTED);
+            }
 
             return new AssignmentResponse(
                     a.getId(),
-                    a.getQuiz().getTitle(),
+                    title,
                     statusText,
                     isActive,
                     submitted,
@@ -245,19 +258,20 @@ public class ClassController {
             @PathVariable Long classId,
             @RequestBody CreateAssignmentRequest req,
             @AuthenticationPrincipal Jwt jwt) {
-        
+
         Long userId = Long.valueOf(jwt.getSubject());
         ClassGroup group = classRepo.findById(classId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lớp không tồn tại"));
-        
+
         ClassQuiz assignment = new ClassQuiz();
         assignment.setClassGroup(group);
-        assignment.setType(req.type()); // HOMEWORK hoặc EXAM
+        assignment.setTitle(req.title()); // LƯU TITLE
+        assignment.setType(req.type());
         assignment.setStartTime(req.startTime());
         assignment.setDeadline(req.endTime());
-        
-        // NẾU CÓ QUIZ_ID THÌ MỚI TÌM ĐỀ THI (Dành cho Kiểm tra)
-        if (req.quizId() != null) {
+
+        // Chỉ tìm Quiz nếu có truyền quizId (Dành cho Kiểm tra)
+        if (req.quizId() != null && req.quizId() > 0) {
             Quiz quiz = quizRepo.findById(req.quizId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Đề thi không tồn tại"));
             assignment.setQuiz(quiz);
@@ -265,5 +279,110 @@ public class ClassController {
 
         classQuizRepo.save(assignment);
         return ResponseEntity.ok("Giao bài thành công");
+    }
+
+    @GetMapping("/{classId}/assignments/{assignmentId}/submissions")
+    @PreAuthorize("hasRole('LECTURER')")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> getSubmissions(
+            @PathVariable Long classId,
+            @PathVariable Long assignmentId) {
+
+        ClassGroup group = classRepo.findById(classId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lớp không tồn tại"));
+
+        ClassQuiz assignment = classQuizRepo.findById(assignmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bài giao không tồn tại"));
+
+        // Lấy tất cả sinh viên trong lớp
+        List<ClassEnrollment> enrollments = enrollmentRepo.findByClassGroupId(classId);
+
+        // Lấy tất cả các lượt làm bài của đề thi này (nếu là bài kiểm tra)
+        List<QuizAttempt> attempts = new ArrayList<>();
+        if (assignment.getQuiz() != null) {
+            // SỬA TẠI ĐÂY: Dùng findByQuiz_Id (có dấu gạch dưới) thay vì findByQuizId
+            attempts = attemptRepo.findByQuizId(assignment.getQuiz().getId());
+        }
+
+        // Map userId -> QuizAttempt (Lấy lần nộp cuối cùng)
+        Map<Long, QuizAttempt> attemptMap = attempts.stream()
+                .collect(Collectors.toMap(
+                        a -> a.getUser().getId(),
+                        a -> a,
+                        (a1, a2) -> a2));
+
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm, dd/MM/yyyy");
+
+        // SỬA TẠI ĐÂY: Lọc sinh viên null trước khi map, tránh lỗi Object
+        List<SubmissionResponse> response = enrollments.stream()
+                .filter(e -> e.getStudent() != null) // Lọc bỏ email chưa đăng ký
+                .map(e -> {
+                    User student = e.getStudent();
+                    QuizAttempt attempt = attemptMap.get(student.getId());
+                    boolean isSubmitted = attempt != null && attempt.getStatus() == AttemptStatus.SUBMITTED;
+
+                    String submittedAt = isSubmitted && attempt.getSubmittedAt() != null
+                            ? attempt.getSubmittedAt().format(formatter)
+                            : null;
+                    Double score = isSubmitted ? attempt.getScore() : null;
+
+                    return new SubmissionResponse(
+                            student.getId(),
+                            student.getUsername(),
+                            student.getGmail(),
+                            isSubmitted,
+                            submittedAt,
+                            score,
+                            null // fileUrl
+                    );
+                }).toList();
+
+        return ResponseEntity.ok(response);
+    }
+
+    @DeleteMapping("/{classId}/assignments/{assignmentId}")
+    @PreAuthorize("hasRole('LECTURER')")
+    @Transactional
+    public ResponseEntity<?> deleteAssignment(
+            @PathVariable Long classId,
+            @PathVariable Long assignmentId,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        Long userId = Long.valueOf(jwt.getSubject());
+        ClassGroup group = classRepo.findById(classId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lớp không tồn tại"));
+
+        if (!group.getLecturer().getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền xoá");
+        }
+
+        ClassQuiz assignment = classQuizRepo.findById(assignmentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Bài giao không tồn tại"));
+
+        classQuizRepo.delete(assignment);
+        return ResponseEntity.ok("Xoá bài giao thành công");
+    }
+
+    @DeleteMapping("/{classId}")
+    @PreAuthorize("hasRole('LECTURER')")
+    @Transactional
+    public ResponseEntity<?> deleteClass(
+            @PathVariable Long classId,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        Long userId = Long.valueOf(jwt.getSubject());
+        ClassGroup group = classRepo.findById(classId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Lớp không tồn tại"));
+
+        if (!group.getLecturer().getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền xoá");
+        }
+
+        // Xoá thủ công các dữ liệu con để tránh lỗi khoá ngoại (Foreign Key)
+        classQuizRepo.deleteAll(classQuizRepo.findByClassGroupIdOrderByStartTimeDesc(classId));
+        enrollmentRepo.deleteAll(enrollmentRepo.findByClassGroupId(classId));
+
+        classRepo.delete(group);
+        return ResponseEntity.ok("Xoá lớp thành công");
     }
 }

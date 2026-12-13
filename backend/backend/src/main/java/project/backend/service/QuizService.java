@@ -108,4 +108,10 @@ public class QuizService {
                 quiz.getQuizVisibility().name(),
                 quiz.getQuizStatus().name());
     }
+
+    @Transactional(readOnly = true)
+    public List<QuizSummaryDto> getMyQuizzes(Long userId) {
+        List<Quiz> quizzes = quizRepository.findByUser_IdOrderByPlayCountDesc(userId);
+        return toDtoList(quizzes);
+    }
 }

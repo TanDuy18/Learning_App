@@ -9,13 +9,13 @@ class CreateAssignmentPage extends ConsumerStatefulWidget {
   const CreateAssignmentPage({super.key, required this.classId});
 
   @override
-  ConsumerState<CreateAssignmentPage> createState() => _CreateAssignmentPageState();
+  ConsumerState<CreateAssignmentPage> createState() =>
+      _CreateAssignmentPageState();
 }
 
 class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
   int _tabIndex = 0;
 
-  // ĐÚNG: Khởi tạo ngay lập tức
   final _assignTitleCtrl = TextEditingController(text: 'Bài tập tuần 6');
   final _assignDescCtrl = TextEditingController(
     text: 'Làm các câu 1 đến 20, nộp trước hạn.',
@@ -23,23 +23,116 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
 
   final _examTitleCtrl = TextEditingController(text: 'Kiểm tra giữa kì I');
   final _examDescCtrl = TextEditingController(
-    text: 'Thời gian làm bài 45 phút. Không sử dụng tài liệu.',
+    text: 'Thời gian làm bài 45 phút.',
   );
   final _examDurationCtrl = TextEditingController(text: '45');
-  final _examCodeCtrl = TextEditingController(); // Đã khởi tạo, không bị null
 
   String _selectedQuizTitle = 'Chưa chọn đề thi';
+  String _selectedQuizId = '';
+  bool _isLoading = false;
+
+  // 1. THÊM 2 BIẾN LƯU THỜI GIAN
+  DateTime _startTime = DateTime.now();
+  DateTime _endTime = DateTime.now().add(const Duration(days: 7));
 
   @override
   void dispose() {
-    // Bây giờ gọi dispose ở đây sẽ an toàn 100%
     _assignTitleCtrl.dispose();
     _assignDescCtrl.dispose();
     _examTitleCtrl.dispose();
     _examDescCtrl.dispose();
     _examDurationCtrl.dispose();
-    _examCodeCtrl.dispose();
     super.dispose();
+  }
+
+  // 2. HÀM CHỌN NGÀY GIỜ
+  Future<void> _pickDateTime({required bool isStart}) async {
+    final initialDate = isStart ? _startTime : _endTime;
+
+    // Chọn ngày
+    final DateTime? pickedDate = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(2024),
+      lastDate: DateTime(2030),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.light(primary: Color(0xFF3B82F6)),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (pickedDate == null || !mounted) return;
+
+    // Chọn giờ
+    final TimeOfDay? pickedTime = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initialDate),
+    );
+    if (pickedTime == null || !mounted) return;
+
+    // Gộp ngày và giờ
+    final finalDateTime = DateTime(
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+      pickedTime.hour,
+      pickedTime.minute,
+    );
+
+    setState(() {
+      if (isStart) {
+        _startTime = finalDateTime;
+      } else {
+        _endTime = finalDateTime;
+      }
+    });
+  }
+
+  // 3. HÀM FORMAT NGÀY GIỜ ĐỂ HIỂN THỊ
+  String _formatDateTime(DateTime dt) {
+    String twoDigits(int n) => n.toString().padLeft(2, '0');
+    return '${twoDigits(dt.hour)}:${twoDigits(dt.minute)}, ${twoDigits(dt.day)}/${twoDigits(dt.month)}/${dt.year}';
+  }
+
+  Future<void> _handleSubmit() async {
+    if (_tabIndex == 0 && _assignTitleCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Vui lòng nhập tiêu đề bài tập')),
+      );
+      return;
+    }
+    if (_tabIndex == 1 && _selectedQuizId.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Vui lòng chọn đề thi')));
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    try {
+      await ref
+          .read(classRepositoryProvider)
+          .createAssignment(
+            classId: widget.classId,
+            quizId: _tabIndex == 0 ? null : _selectedQuizId,
+            title: _tabIndex == 0 ? _assignTitleCtrl.text : _examTitleCtrl.text,
+            type: _tabIndex == 0 ? "HOMEWORK" : "EXAM",
+            startTime: _startTime, // Gửi thời gian thực tế đã chọn
+            endTime: _endTime, // Gửi thời gian thực tế đã chọn
+          );
+
+      if (!mounted) return;
+      context.pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   @override
@@ -49,42 +142,21 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        scrolledUnderElevation: 0,
         leading: IconButton(
           icon: const Icon(
             Icons.arrow_back_ios_new_rounded,
             size: 20,
             color: Colors.black87,
           ),
-          onPressed: () async {
-            // Gọi API lưu
-            await ref.read(classRepositoryProvider).createAssignment(
-                  classId: widget.classId,
-                  quizId: "1", // ID của đề thi
-                  title: _assignTitleCtrl.text,
-                  type: _tabIndex == 0 ? "HOMEWORK" : "EXAM",
-                  startTime: DateTime.now(),
-                  endTime: DateTime.now().add(
-                    const Duration(days: 7),
-                  ), // Hạn 7 ngày
-                );
-
-            // Trả kết quả true để màn hình trước load lại danh sách
-            if (mounted) context.pop(true);
-          },
+          onPressed: () => context.pop(),
         ),
         title: Text(
           'Giao bài',
-          style: AppTheme.heading(
-            size: 20,
-            fontWeight: FontWeight.w700,
-            color: Colors.black,
-          ),
+          style: AppTheme.heading(size: 20, fontWeight: FontWeight.w700),
         ),
       ),
       body: Column(
         children: [
-          // 1. THANH TAB
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
             child: Container(
@@ -102,8 +174,6 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
             ),
           ),
           const Divider(height: 1, color: Color(0xFFF3F4F6)),
-
-          // 2. FORM NHẬP LIỆU (Thay đổi dựa theo Tab)
           Expanded(
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 300),
@@ -112,8 +182,6 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
           ),
         ],
       ),
-
-      // 3. BOTTOM BAR
       bottomNavigationBar: SafeArea(
         child: Container(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
@@ -148,10 +216,7 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
               Expanded(
                 flex: 2,
                 child: FilledButton(
-                  onPressed: () {
-                    // TODO: Gọi API tương ứng với từng tab
-                    context.pop();
-                  },
+                  onPressed: _isLoading ? null : _handleSubmit,
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF3B82F6),
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -159,14 +224,23 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  child: Text(
-                    _tabIndex == 0 ? 'Giao bài' : 'Giao đề',
-                    style: AppTheme.heading(
-                      size: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
+                  child: _isLoading
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Text(
+                          _tabIndex == 0 ? 'Giao bài' : 'Giao đề',
+                          style: AppTheme.heading(
+                            size: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
                 ),
               ),
             ],
@@ -176,9 +250,6 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
     );
   }
 
-  // ==========================================
-  // FORM 1: BÀI TẬP
-  // ==========================================
   Widget _buildAssignmentForm() {
     return ListView(
       key: const ValueKey('assignment_form'),
@@ -187,11 +258,9 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
         _buildLabel('Tiêu đề'),
         _buildTextField(_assignTitleCtrl, 'Nhập tiêu đề bài tập'),
         const SizedBox(height: 16),
-
         _buildLabel('Hướng dẫn (không bắt buộc)'),
         _buildTextField(_assignDescCtrl, 'Nhập hướng dẫn...', maxLines: 3),
         const SizedBox(height: 20),
-
         _buildSelectBox(
           label: 'Giao cho',
           value: 'Cả lớp · 38 sinh viên',
@@ -199,17 +268,20 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
         ),
         const SizedBox(height: 16),
 
-        _buildSelectBox(label: 'Mở lúc', value: 'Ngày bây giờ', onTap: () {}),
+        // 4. GẮN HÀM CHỌN NGÀY GIỜ VÀO 2 Ô NÀY
+        _buildSelectBox(
+          label: 'Mở lúc',
+          value: _formatDateTime(_startTime),
+          onTap: () => _pickDateTime(isStart: true),
+        ),
         const SizedBox(height: 16),
-
         _buildSelectBox(
           label: 'Hạn nộp',
-          value: '23:59, 20/12/2026',
+          value: _formatDateTime(_endTime),
           isFocused: true,
-          onTap: () {},
+          onTap: () => _pickDateTime(isStart: false),
         ),
         const SizedBox(height: 12),
-
         Text(
           'Sau hạn nộp, bài chuyển sang mục Quá hạn của sinh viên.',
           style: AppTheme.body(
@@ -222,9 +294,6 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
     );
   }
 
-  // ==========================================
-  // FORM 2: KIỂM TRA
-  // ==========================================
   Widget _buildExamForm() {
     return ListView(
       key: const ValueKey('exam_form'),
@@ -233,34 +302,30 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
         _buildLabel('Tiêu đề'),
         _buildTextField(_examTitleCtrl, 'Nhập tiêu đề bài kiểm tra'),
         const SizedBox(height: 16),
-
         _buildLabel('Hướng dẫn (không bắt buộc)'),
         _buildTextField(_examDescCtrl, 'Nhập hướng dẫn...', maxLines: 2),
         const SizedBox(height: 20),
-
-        // CHỌN ĐỀ THI (Đặc thù của bài kiểm tra)
         _buildSelectBox(
           label: 'Đề thi',
           value: _selectedQuizTitle,
-          isFocused:
-              _selectedQuizTitle ==
-              'Chưa chọn đề thi', // Highlight đỏ/xanh nếu chưa chọn
+          isFocused: _selectedQuizTitle == 'Chưa chọn đề thi',
           textColor: _selectedQuizTitle == 'Chưa chọn đề thi'
               ? Colors.red
               : Colors.black87,
           onTap: () async {
-            // Mở màn hình chọn đề (Màn hình 2 bạn đã có)
-            final selected = await context.push(
+            final result = await context.push(
               '/classes/${widget.classId}/assign/select-quiz',
             );
-            if (selected != null) {
-              setState(() => _selectedQuizTitle = selected.toString());
+
+            if (result != null && result is Map) {
+              setState(() {
+                _selectedQuizId = result['id'].toString();
+                _selectedQuizTitle = result['title'].toString();
+              });
             }
           },
         ),
         const SizedBox(height: 16),
-
-        // THỜI GIAN LÀM BÀI
         Row(
           children: [
             Expanded(
@@ -276,20 +341,9 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
                 ],
               ),
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildLabel('Mã truy cập (tùy chọn)'),
-                  _buildTextField(_examCodeCtrl, 'VD: 123456'),
-                ],
-              ),
-            ),
           ],
         ),
         const SizedBox(height: 20),
-
         _buildSelectBox(
           label: 'Giao cho',
           value: 'Cả lớp · 38 sinh viên',
@@ -297,16 +351,19 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
         ),
         const SizedBox(height: 16),
 
-        _buildSelectBox(label: 'Mở lúc', value: 'Ngày bây giờ', onTap: () {}),
+        // Áp dụng luôn cho tab kiểm tra
+        _buildSelectBox(
+          label: 'Mở lúc',
+          value: _formatDateTime(_startTime),
+          onTap: () => _pickDateTime(isStart: true),
+        ),
         const SizedBox(height: 16),
-
         _buildSelectBox(
           label: 'Đóng lúc',
-          value: '15:30, 20/12/2026',
-          onTap: () {},
+          value: _formatDateTime(_endTime),
+          onTap: () => _pickDateTime(isStart: false),
         ),
         const SizedBox(height: 12),
-
         Text(
           'Sinh viên không thể vào làm bài sau thời gian đóng.',
           style: AppTheme.body(
@@ -319,15 +376,12 @@ class _CreateAssignmentPageState extends ConsumerState<CreateAssignmentPage> {
     );
   }
 
-  // ==========================================
-  // CÁC HÀM PHỤ TRỢ VẼ UI (Giữ nguyên)
-  // ==========================================
   Widget _buildTabBtn(int index, String text) {
     final isActive = _tabIndex == index;
     return Expanded(
       child: GestureDetector(
         onTap: () {
-          FocusScope.of(context).unfocus(); // Ẩn bàn phím khi đổi tab
+          FocusScope.of(context).unfocus();
           setState(() => _tabIndex = index);
         },
         child: Container(

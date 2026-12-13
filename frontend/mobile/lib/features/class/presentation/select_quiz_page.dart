@@ -1,28 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:eduquiz/core/theme/app_theme.dart';
+import 'package:eduquiz/features/exam/data/exams_repository.dart';
+import 'package:eduquiz/features/exam/widgets/exam_card.dart'; // Chứa ExamItem
 
-class SelectQuizPage extends StatefulWidget {
+class SelectQuizPage extends ConsumerStatefulWidget {
   final String classId;
   const SelectQuizPage({super.key, required this.classId});
 
   @override
-  State<SelectQuizPage> createState() => _SelectQuizPageState();
+  ConsumerState<SelectQuizPage> createState() => _SelectQuizPageState();
 }
 
-class _SelectQuizPageState extends State<SelectQuizPage> {
-  int _selectedQuizIndex = 1; // Mặc định chọn đề thứ 2 như ảnh
-
-  // Data giả lập
-  final List<Map<String, dynamic>> _quizzes = [
-    {'title': 'Đề giữa kì HK I', 'questions': 40, 'time': '60 phút', 'type': 'Trắc nghiệm'},
-    {'title': 'Đề cuối kì HK I', 'questions': 20, 'time': '60 phút', 'type': 'Trắc nghiệm'},
-    {'title': 'Kiểm tra 15 phút chương 2', 'questions': 10, 'time': '10 phút', 'type': 'Giữa giờ'},
-    {'title': 'Kiểm tra 15 phút chương 3', 'questions': 15, 'time': '10 phút', 'type': 'Giữa giờ'},
-  ];
+class _SelectQuizPageState extends ConsumerState<SelectQuizPage> {
+  String _searchKeyword = '';
+  ExamItem? _selectedQuiz;
 
   @override
   Widget build(BuildContext context) {
+    // Lấy danh sách đề thi của giảng viên hiện tại
+    final asyncExams = ref.watch(myExamsProvider);
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -40,6 +39,7 @@ class _SelectQuizPageState extends State<SelectQuizPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             child: TextField(
+              onChanged: (value) => setState(() => _searchKeyword = value.trim().toLowerCase()),
               decoration: InputDecoration(
                 hintText: 'Tìm đề theo tên',
                 prefixIcon: const Icon(Icons.search, color: Colors.grey),
@@ -51,36 +51,29 @@ class _SelectQuizPageState extends State<SelectQuizPage> {
             ),
           ),
           
-          // Filter chips
+          // Filter chips (Tạm thời chỉ có trắc nghiệm vì chưa làm tự luận)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             child: Row(
               children: [
                 _buildChip('Tất cả', true),
-                _buildChip('Tự luận', false),
                 _buildChip('Trắc nghiệm', false),
               ],
             ),
           ),
 
-          // Banner Import
+          // Banner Import (Nếu cần giữ)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             child: InkWell(
-              onTap: () async {
-                // Mở màn hình Import
-                final imported = await context.push('/classes/${widget.classId}/assign/import-quiz');
-                if (imported != null) {
-                  // Xử lý sau khi import xong
-                }
-              },
+              onTap: () => context.push('/classes/${widget.classId}/assign/import-quiz'),
               child: Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF), // Xanh nhạt
+                  color: const Color(0xFFEFF6FF),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFBFDBFE), style: BorderStyle.solid),
+                  border: Border.all(color: const Color(0xFFBFDBFE)),
                 ),
                 child: Row(
                   children: [
@@ -102,53 +95,74 @@ class _SelectQuizPageState extends State<SelectQuizPage> {
 
           // Danh sách đề
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: _quizzes.length,
-              itemBuilder: (context, index) {
-                final q = _quizzes[index];
-                final isSelected = _selectedQuizIndex == index;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedQuizIndex = index),
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: isSelected ? const Color(0xFFEFF6FF) : Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: isSelected ? const Color(0xFF3B82F6) : const Color(0xFFE5E7EB)),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(q['title'], style: AppTheme.heading(size: 15, fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 6),
-                              Row(
+            child: asyncExams.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('Lỗi tải danh sách đề: $e', style: AppTheme.body(size: 14, color: Colors.red)),
+                    TextButton(
+                      onPressed: () => ref.invalidate(myExamsProvider),
+                      child: const Text('Thử lại'),
+                    )
+                  ],
+                ),
+              ),
+              data: (quizzes) {
+                // Lọc theo từ khóa tìm kiếm
+                final filtered = quizzes.where((q) => q.title.toLowerCase().contains(_searchKeyword)).toList();
+
+                if (filtered.isEmpty) {
+                  return Center(child: Text('Không tìm thấy đề nào.', style: AppTheme.body(size: 14, color: Colors.grey)));
+                }
+
+                return ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final q = filtered[index];
+                    final isSelected = _selectedQuiz?.id == q.id;
+                    
+                    return GestureDetector(
+                      onTap: () => setState(() => _selectedQuiz = q),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: isSelected ? const Color(0xFFEFF6FF) : Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: isSelected ? const Color(0xFF3B82F6) : const Color(0xFFE5E7EB)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('${q['questions']} câu · ${q['time']}', style: AppTheme.body(size: 12, color: Colors.grey.shade600)),
+                                  Text(q.title, style: AppTheme.heading(size: 15, fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 6),
+                                  Text('${q.questions} câu · ${q.minutes} phút', style: AppTheme.body(size: 12, color: Colors.grey.shade600)),
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(color: const Color(0xFFF3F4F6), borderRadius: BorderRadius.circular(4)),
+                                    child: Text('Trắc nghiệm', style: AppTheme.body(size: 11, color: Colors.grey.shade700)),
+                                  )
                                 ],
                               ),
-                              const SizedBox(height: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(color: const Color(0xFFF3F4F6), borderRadius: BorderRadius.circular(4)),
-                                child: Text(q['type'], style: AppTheme.body(size: 11, color: Colors.grey.shade700)),
-                              )
-                            ],
-                          ),
+                            ),
+                            Radio<int>(
+                              value: q.id,
+                              groupValue: _selectedQuiz?.id,
+                              activeColor: const Color(0xFF3B82F6),
+                              onChanged: (val) => setState(() => _selectedQuiz = q),
+                            )
+                          ],
                         ),
-                        Radio<int>(
-                          value: index,
-                          groupValue: _selectedQuizIndex,
-                          activeColor: const Color(0xFF3B82F6),
-                          onChanged: (val) => setState(() => _selectedQuizIndex = val!),
-                        )
-                      ],
-                    ),
-                  ),
+                      ),
+                    );
+                  },
                 );
               },
             ),
@@ -161,9 +175,12 @@ class _SelectQuizPageState extends State<SelectQuizPage> {
           child: SizedBox(
             height: 50,
             child: FilledButton(
-              onPressed: () {
-                // Trả kết quả về màn hình 1
-                context.pop(_quizzes[_selectedQuizIndex]['title']);
+              onPressed: _selectedQuiz == null ? null : () {
+                // TRẢ VỀ CẢ ID VÀ TITLE CHO MÀN HÌNH TRƯỚC
+                context.pop({
+                  'id': _selectedQuiz!.id.toString(),
+                  'title': _selectedQuiz!.title,
+                });
               },
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF3B82F6),

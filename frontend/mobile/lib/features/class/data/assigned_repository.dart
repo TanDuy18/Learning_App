@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// true = dùng dữ liệu mẫu (backend chưa có bảng "bài được giao").
 /// Khi có API thì đổi false và chỉnh đường dẫn / JSON ở dưới.
-const kUseDemoAssigned = true;
+const kUseDemoAssigned = false;
 
 enum AssignedKind { midterm, finalExam, quick, homework }
 
@@ -91,31 +91,36 @@ class AssignedItem {
   }
 
   /// Còn dưới 1 ngày thì tô màu cam cho dễ thấy.
-  bool urgent(DateTime now) => closesAt.difference(now) < const Duration(days: 1);
+  bool urgent(DateTime now) =>
+      closesAt.difference(now) < const Duration(days: 1);
 
   /// Giả định JSON: { id, quizId, type: MIDTERM|FINAL|QUICK|HOMEWORK, title,
   /// subject, teacherName, className, opensAt, closesAt (ISO-8601),
   /// durationMinutes (có thể null), submitted }
-  factory AssignedItem.fromJson(Map<String, dynamic> j) => AssignedItem(
-    id: (j['id'] as num).toInt(),
-    quizId: (j['quizId'] as num).toInt(),
-    kind: switch ('${j['type']}'.toUpperCase()) {
-      'MIDTERM' => AssignedKind.midterm,
-      'FINAL' => AssignedKind.finalExam,
-      'HOMEWORK' => AssignedKind.homework,
-      _ => AssignedKind.quick,
-    },
-    title: j['title'] as String,
-    subject: j['subject'] as String,
-    teacher: [
-      j['teacherName'],
-      j['className'],
-    ].where((e) => e != null && '$e'.isNotEmpty).join(', '),
-    opensAt: DateTime.parse(j['opensAt'] as String).toLocal(),
-    closesAt: DateTime.parse(j['closesAt'] as String).toLocal(),
-    durationMinutes: (j['durationMinutes'] as num?)?.toInt(),
-    submitted: j['submitted'] == true,
-  );
+  factory AssignedItem.fromJson(Map<String, dynamic> j) {
+    print("🔥 API TRẢ VỀ: $j");
+    return AssignedItem(
+      id: (j['id'] as num).toInt(),
+      quizId: j['quizId'] != null ? (j['quizId'] as num).toInt() : 0,
+      kind: switch ('${j['type']}'.toUpperCase()) {
+        'HOMEWORK' => AssignedKind.homework,
+        'EXAM' => AssignedKind.midterm,
+        _ => AssignedKind.quick,
+      },
+      title: j['title'] as String,
+      subject: j['subject'] as String? ?? 'Chưa rõ môn',
+      teacher: j['teacherName'] as String? ?? 'Giảng viên',
+      // Backend trả về chuỗi ISO-8601, cần parse ra DateTime
+      opensAt: j['opensAt'] != null
+          ? DateTime.parse(j['opensAt'] as String).toLocal()
+          : DateTime.now().subtract(const Duration(days: 1)), // Fallback
+      closesAt: j['closesAt'] != null
+          ? DateTime.parse(j['closesAt'] as String).toLocal()
+          : DateTime.now().add(const Duration(days: 7)), // Fallback
+      durationMinutes: (j['durationMinutes'] as num?)?.toInt(),
+      submitted: j['isSubmitted'] == true,
+    );
+  }
 }
 
 /// Dữ liệu mẫu tính theo giờ hiện tại để luôn có bài "Đang mở" và "Sắp tới".
@@ -179,14 +184,11 @@ List<AssignedItem> demoAssigned() {
   ];
 }
 
-/// GET /assignments/mine (đường dẫn là giả định, chỉnh theo backend)
 final assignedProvider = FutureProvider.autoDispose<List<AssignedItem>>((
   ref,
 ) async {
-  if (kUseDemoAssigned) return demoAssigned();
-  final res = await ref.watch(dioProvider).get('/assignments/mine');
-  final data = res.data;
-  final list = data is List ? data : (data['content'] as List<dynamic>);
+  final res = await ref.watch(dioProvider).get('/student/assignments');
+  final list = res.data as List;
   return list
       .map((e) => AssignedItem.fromJson(e as Map<String, dynamic>))
       .toList();

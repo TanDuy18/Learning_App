@@ -168,11 +168,13 @@ class PlayResult {
 enum QuizModeApi {
   practice,
   modExam,
+  exam,
   assigned;
 
   String get apiValue => switch (this) {
         practice => 'PRACTICE',
         modExam => 'MOD_EXAM',
+        exam => 'EXAM',
         assigned => 'ASSIGNED',
       };
 }

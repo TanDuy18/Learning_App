@@ -35,14 +35,37 @@ public class ClassDto {
             String statusText,
             boolean isActive,
             int submitted,
-            int total
-    ) {
+            int total) {
     }
+
     public record CreateAssignmentRequest(
-        Long quizId,
-        String title,
-        String type, // "HOMEWORK" hoặc "EXAM"
-        LocalDateTime startTime,
-        LocalDateTime endTime
-    ) {}
+            Long quizId,
+            String title,
+            String type, // "HOMEWORK" hoặc "EXAM"
+            LocalDateTime startTime,
+            LocalDateTime endTime) {
+    }
+
+    public record SubmissionResponse(
+            Long studentId,
+            String studentName,
+            String studentEmail,
+            boolean isSubmitted,
+            String submittedAt,
+            Double score,
+            String fileUrl) {
+    }
+
+    public record StudentAssignedTaskResponse(
+            Long id,
+            Long quizId,
+            String type,
+            String title,
+            String subject,
+            String teacherName,
+            String opensAt,
+            String closesAt,
+            Integer durationMinutes,
+            boolean isSubmitted) {
+    }
 }

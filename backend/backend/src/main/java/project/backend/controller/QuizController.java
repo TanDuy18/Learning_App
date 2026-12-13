@@ -1,5 +1,8 @@
 package project.backend.controller;
 
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,8 +30,14 @@ public class QuizController {
         return quizService.search(subject, q, page, size);
     }
 
+    @GetMapping("/mine")
+    public ResponseEntity<?> getMyQuizzes(@AuthenticationPrincipal Jwt jwt) {
+        Long userId = Long.valueOf(jwt.getSubject());
+        return ResponseEntity.ok(quizService.getMyQuizzes(userId));
+    }
+
     @GetMapping("/{id}")
-    public QuizSummaryDto detail(@PathVariable Long id) { //Để lấy biến trên chính URL
+    public QuizSummaryDto detail(@PathVariable Long id) { // Để lấy biến trên chính URL
         return quizService.getPublicQuizDetails(id);
     }
 }

@@ -23,6 +23,10 @@ import 'package:eduquiz/features/class/presentation/class_detail_page.dart';
 import 'package:eduquiz/features/class/presentation/create_assignment_page.dart';
 import 'package:eduquiz/features/class/presentation/select_quiz_page.dart';
 import 'package:eduquiz/features/class/presentation/import_quiz_page.dart';
+import 'package:eduquiz/features/class/presentation/assignment_detail_page.dart';
+import 'package:eduquiz/features/class/data/assigned_repository.dart';
+import 'package:eduquiz/features/exam/presentation/exam_proctor_page.dart';
+import 'package:eduquiz/features/history/presentation/history_page.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/splash', // trước đây có thể là '/onboarding' hoặc '/login'
@@ -50,26 +54,28 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/exams/:id/play',
       builder: (context, state) {
-        final attempt = state.extra as PlayAttempt?;
-        if (attempt == null) {
-          return const Scaffold(
-            body: Center(child: Text('Thiếu dữ liệu làm bài')),
-          );
-        }
-        return ExamPlayPage(attempt: attempt);
+        final extra = state.extra;
+        if (extra is ExamPlayPage) return extra;
+
+        // Fallback (ví dụ deep link không có extra) — cần dựng attempt thì mới chơi được
+        return const Scaffold(
+          body: Center(child: Text('Không có dữ liệu bài thi')),
+        );
       },
     ),
     GoRoute(
       path: '/attempts/:id/result',
       builder: (context, state) {
+        final extra = state.extra;
+        if (extra is QuizResultPage) return extra;
+
         final id = int.tryParse(state.pathParameters['id'] ?? '');
         if (id == null) {
           return const Scaffold(
-            body: Center(child: Text('Đường dẫn không hợp lệ')),
+            body: Center(child: Text('Không tìm thấy kết quả')),
           );
         }
-        final initial = state.extra as PlayResult?;
-        return QuizResultPage(attemptId: id, initial: initial);
+        return QuizResultPage(attemptId: id);
       },
     ),
 
@@ -87,17 +93,39 @@ final appRouter = GoRouter(
     // Thêm vào appRouter:
     GoRoute(
       path: '/classes/:id/assign',
-      builder: (context, state) => CreateAssignmentPage(classId: state.pathParameters['id']!),
+      builder: (context, state) =>
+          CreateAssignmentPage(classId: state.pathParameters['id']!),
       routes: [
         GoRoute(
           path: 'select-quiz',
-          builder: (context, state) => SelectQuizPage(classId: state.pathParameters['id']!),
+          builder: (context, state) =>
+              SelectQuizPage(classId: state.pathParameters['id']!),
         ),
         GoRoute(
           path: 'import-quiz',
-          builder: (context, state) => ImportQuizPage(classId: state.pathParameters['id']!),
+          builder: (context, state) =>
+              ImportQuizPage(classId: state.pathParameters['id']!),
         ),
       ],
+    ),
+    GoRoute(
+      path: '/classes/:classId/assignments/:assignmentId/submissions',
+      builder: (context, state) {
+        final extra = state.extra as Map<String, dynamic>;
+        return AssignmentDetailPage(
+          classId: state.pathParameters['classId']!,
+          assignmentId: state.pathParameters['assignmentId']!,
+          title: extra['title'],
+          type: extra['type'],
+        );
+      },
+    ),
+    GoRoute(
+      path: '/exam/proctor',
+      builder: (context, state) {
+        final item = state.extra as AssignedItem;
+        return ExamProctorPage(item: item); // <-- Hiển thị màn hình này
+      },
     ),
     // ==========================================
     // 3. CÁC ROUTE CÓ BOTTOM NAV (Dùng StatefulShellRoute)
@@ -134,7 +162,7 @@ final appRouter = GoRouter(
             GoRoute(
               path: '/history',
               builder: (_, __) =>
-                  const Scaffold(body: Center(child: Text('Lịch sử'))),
+                  const HistoryPage(),
             ),
           ],
         ),

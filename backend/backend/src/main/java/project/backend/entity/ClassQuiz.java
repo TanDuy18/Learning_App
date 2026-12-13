@@ -35,6 +35,9 @@ public class ClassQuiz {
     @JoinColumn(name = "quiz_id", nullable = true)
     private Quiz quiz;
 
+    @Column(name = "title")
+    private String title;
+
     // Hạn chót làm bài (nếu thi)
     @Column(name = "deadline")
     private LocalDateTime deadline;

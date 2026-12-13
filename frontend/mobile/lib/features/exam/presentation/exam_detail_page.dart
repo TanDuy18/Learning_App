@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../data/quiz_play_repository.dart';
 import '../data/exams_repository.dart';
 import '../widgets/exam_card.dart';
+import 'exam_play_page.dart'; // ← THÊM
 
 enum ExamPlayMode { free, timed, fish }
 
@@ -80,7 +81,7 @@ class _ExamDetailViewState extends ConsumerState<_ExamDetailView> {
 
   ExamPlayMode _mode = ExamPlayMode.free;
   late int _minutes = widget.exam.minutes;
-  
+
   bool _starting = false; // Cờ chống bấm 2 lần
 
   void _back() {
@@ -106,7 +107,7 @@ class _ExamDetailViewState extends ConsumerState<_ExamDetailView> {
     try {
       final apiMode = switch (_mode) {
         ExamPlayMode.free => QuizModeApi.practice,
-        ExamPlayMode.timed => QuizModeApi.modExam,
+        ExamPlayMode.timed => QuizModeApi.exam,
         ExamPlayMode.fish => QuizModeApi.practice,
       };
 
@@ -119,10 +120,17 @@ class _ExamDetailViewState extends ConsumerState<_ExamDetailView> {
 
       if (!mounted) return;
       Navigator.of(context).pop(); // Tắt loading
-      
-      // Chuyển sang màn chơi (Cần có route này trong app_router.dart)
-      context.push('/exams/${exam.id}/play', extra: attempt);
-      
+
+      // Chuyển sang màn chơi, truyền kèm metadata để History ghi đúng dữ liệu
+      context.push(
+        '/exams/${exam.id}/play',
+        extra: ExamPlayPage(
+          attempt: attempt,
+          quizId: exam.id,
+          quizTitle: exam.title,
+          subject: exam.subject,
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       Navigator.of(context).pop(); // Tắt loading
@@ -408,7 +416,6 @@ class _ExamDetailViewState extends ConsumerState<_ExamDetailView> {
           child: SizedBox(
             height: 52,
             child: FilledButton(
-              // Nút này đã gọi hàm _start mới
               onPressed: _starting ? null : () => _start(exam),
               style: FilledButton.styleFrom(
                 backgroundColor: _accent,
@@ -416,20 +423,21 @@ class _ExamDetailViewState extends ConsumerState<_ExamDetailView> {
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              child: _starting 
-                ? const SizedBox(
-                    width: 24, 
-                    height: 24, 
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)
-                  )
-                : Text(
-                    _buttonLabel,
-                    style: AppTheme.heading(
-                      size: 16,
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
+              child: _starting
+                  ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2),
+                    )
+                  : Text(
+                      _buttonLabel,
+                      style: AppTheme.heading(
+                        size: 16,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
             ),
           ),
         ),
@@ -465,12 +473,16 @@ class _InfoTile extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: AppTheme.body(size: 11, color: const Color(0xFF676767), height: 1.2),
+                  style: AppTheme.body(
+                      size: 11, color: const Color(0xFF676767), height: 1.2),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   value,
-                  style: AppTheme.heading(size: 15, color: Colors.black, fontWeight: FontWeight.w700),
+                  style: AppTheme.heading(
+                      size: 15,
+                      color: Colors.black,
+                      fontWeight: FontWeight.w700),
                 ),
               ],
             ),
@@ -482,7 +494,12 @@ class _InfoTile extends StatelessWidget {
 }
 
 class _ModeTile extends StatelessWidget {
-  const _ModeTile({required this.selected, required this.icon, required this.label, required this.onTap});
+  const _ModeTile({
+    required this.selected,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
   final bool selected;
   final IconData icon;
@@ -514,7 +531,9 @@ class _ModeTile extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 24, color: selected ? _accent : const Color(0xFF6B7280)),
+                Icon(icon,
+                    size: 24,
+                    color: selected ? _accent : const Color(0xFF6B7280)),
                 const SizedBox(height: 6),
                 Text(
                   label,
@@ -555,7 +574,11 @@ class _OptionPanel extends StatelessWidget {
 }
 
 class _TimeChip extends StatelessWidget {
-  const _TimeChip({required this.label, required this.selected, required this.onTap});
+  const _TimeChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   final String label;
   final bool selected;
@@ -604,23 +627,29 @@ class _FishPainter extends CustomPainter {
       ..lineTo(-25, 9)
       ..close();
     canvas.drawPath(tail, body);
-    canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: 32, height: 20), body);
-    canvas.drawCircle(const Offset(8, -2), 2.6, Paint()..color = Colors.white);
-    canvas.drawCircle(const Offset(8.8, -2), 1.2, Paint()..color = const Color(0xFF111111));
+    canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: 32, height: 20), body);
+    canvas.drawCircle(
+        const Offset(8, -2), 2.6, Paint()..color = Colors.white);
+    canvas.drawCircle(const Offset(8.8, -2), 1.2,
+        Paint()..color = const Color(0xFF111111));
     canvas.restore();
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    _fish(canvas, Offset(size.width * 0.55, size.height * 0.45), const Color(0xFF73E1FF), 1.1);
-    _fish(canvas, Offset(size.width * 0.82, size.height * 0.85), const Color(0xFFFFDA72), 0.8);
+    _fish(canvas, Offset(size.width * 0.55, size.height * 0.45),
+        const Color(0xFF73E1FF), 1.1);
+    _fish(canvas, Offset(size.width * 0.82, size.height * 0.85),
+        const Color(0xFFFFDA72), 0.8);
 
     final bubble = Paint()
       ..color = const Color(0xFF7DD3FC)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     canvas.drawCircle(Offset(size.width * 0.26, size.height * 0.22), 4, bubble);
-    canvas.drawCircle(Offset(size.width * 0.40, size.height * 0.08), 2.5, bubble);
+    canvas.drawCircle(
+        Offset(size.width * 0.40, size.height * 0.08), 2.5, bubble);
   }
 
   @override

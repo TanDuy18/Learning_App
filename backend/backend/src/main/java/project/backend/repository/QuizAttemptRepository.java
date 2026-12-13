@@ -23,7 +23,13 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, Long> 
     Optional<QuizAttempt> findFirstByUser_IdAndQuiz_IdAndModeAndStatusOrderByStartedAtDesc(
             Long userId, Long quizId, QuizMode mode, AttemptStatus status);
 
+    Optional<QuizAttempt> findFirstByUser_IdAndQuiz_IdAndStatusOrderByStartedAtDesc(
+            Long userId, Long quizId, AttemptStatus status);
+
     @Query("SELECT COUNT(DISTINCT a.user.id) FROM QuizAttempt a " +
-           "WHERE a.quiz.id = :quizId AND a.status = :status")
+            "WHERE a.quiz.id = :quizId AND a.status = :status")
     int countUniqueStudentsSubmitted(@Param("quizId") Long quizId, @Param("status") AttemptStatus status);
+
+    @EntityGraph(attributePaths = { "user" })
+    List<QuizAttempt> findByQuizId(Long quizId);
 }
