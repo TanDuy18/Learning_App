@@ -107,7 +107,7 @@ class _ExamDetailViewState extends ConsumerState<_ExamDetailView> {
     try {
       final apiMode = switch (_mode) {
         ExamPlayMode.free => QuizModeApi.practice,
-        ExamPlayMode.timed => QuizModeApi.exam,
+        ExamPlayMode.timed => QuizModeApi.modExam,
         ExamPlayMode.fish => QuizModeApi.practice,
       };
 

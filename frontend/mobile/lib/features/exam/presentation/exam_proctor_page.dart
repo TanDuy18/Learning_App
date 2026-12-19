@@ -22,7 +22,7 @@ class _ExamProctorPageState extends ConsumerState<ExamProctorPage> {
     try {
       final attempt = await ref.read(quizPlayRepositoryProvider).start(
         widget.item.quizId,
-        mode: QuizModeApi.assigned, 
+        mode: QuizModeApi.exam, 
         minutes: widget.item.durationMinutes, 
       );
 
