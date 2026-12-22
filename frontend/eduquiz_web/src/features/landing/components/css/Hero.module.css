@@ -1,0 +1,109 @@
+.hero {
+  padding: 4rem 1.5rem;
+  background: linear-gradient(180deg, #e8f0ff 0%, #ffffff 100%);
+}
+
+.container {
+  max-width: 1140px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 4rem;
+  align-items: center;
+}
+
+/* ---------- Bên trái ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #dbe4f3;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--color-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.title {
+  margin: 1.25rem 0 1rem;
+  font-size: clamp(2rem, 4vw, 3.25rem);
+  line-height: 1.2;
+  font-weight: 700;
+  color: #111827;
+}
+
+.highlight {
+  display: block; /* xuống dòng riêng, có màu xanh */
+  color: var(--color-primary);
+}
+
+.description {
+  margin: 0 0 2rem;
+  max-width: 34rem;
+  font-size: 1rem;
+  line-height: 1.8;
+  color: #4b5563;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.85rem 1.5rem;
+  border-radius: var(--radius);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btnPrimary {
+  background: var(--color-primary);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+
+.btnOutline {
+  background: #fff;
+  color: #111827;
+  border: 1px solid #dbe4f3;
+}
+
+/* ---------- Bên phải ---------- */
+.card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 0.92;
+  padding: 1.5rem;
+  border-radius: 24px;
+  background: #fff;
+  border: 1px solid #e5eaf3;
+  box-shadow: 0 20px 50px rgba(30, 64, 175, 0.1);
+}
+
+.card img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 860px) {
+  .container {
+    grid-template-columns: 1fr;
+    gap: 2.5rem;
+  }
+}
